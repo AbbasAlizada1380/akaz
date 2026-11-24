@@ -581,7 +581,7 @@ export const getDepartmentDetails = async (req, res) => {
       }
     }
 
-    // Prepare date range for debt/payment queries (same as existing)
+    // Prepare date range for debt queries
     const debtDateFilter = {};
     if (startDate && endDate) {
       const start = new Date(startDate);
@@ -590,7 +590,6 @@ export const getDepartmentDetails = async (req, res) => {
       end.setHours(23, 59, 59, 999);
       debtDateFilter.createdAt = { [Op.between]: [start, end] };
     } else if (startDate || endDate) {
-      // If only one date provided, ignore date filter for debts (or handle as needed)
       if (startDate) debtDateFilter.createdAt = { [Op.gte]: new Date(startDate) };
       if (endDate) {
         const endDateTime = new Date(endDate);
@@ -599,12 +598,28 @@ export const getDepartmentDetails = async (req, res) => {
       }
     }
 
+    // Prepare date range for payment queries (using createdAt, since paymentDate doesn't exist)
     const paymentDateFilter = {};
     if (startDate && endDate) {
-      paymentDateFilter.paymentDate = { [Op.between]: [startDate, endDate] };
+      const start = new Date(startDate);
+      start.setHours(0, 0, 0, 0);
+      const end = new Date(endDate);
+      end.setHours(23, 59, 59, 999);
+      paymentDateFilter.createdAt = { [Op.between]: [start, end] };
     } else if (startDate || endDate) {
-      if (startDate) paymentDateFilter.paymentDate = { [Op.gte]: startDate };
-      if (endDate) paymentDateFilter.paymentDate = { [Op.lte]: endDate };
+      if (startDate) {
+        const s = new Date(startDate);
+        s.setHours(0, 0, 0, 0);
+        paymentDateFilter.createdAt = { [Op.gte]: s };
+      }
+      if (endDate) {
+        const e = new Date(endDate);
+        e.setHours(23, 59, 59, 999);
+        paymentDateFilter.createdAt = {
+          ...(paymentDateFilter.createdAt || {}),
+          [Op.lte]: e,
+        };
+      }
     }
 
     // Execute all queries in parallel
@@ -637,18 +652,24 @@ export const getDepartmentDetails = async (req, res) => {
           { model: Department, as: "debtDepartment", attributes: ["id", "name"] },
           { model: Staff, as: "debtStaff", attributes: ["id", "name"] },
           { model: NonStaff, as: "debtNonStaff", attributes: ["id", "name", "address"] },
-          { model: Payment, as: "debtPayments", attributes: ["id", "amount", "paymentDate", "description", "departmentId"], include: [{ model: Department, as: "paymentDepartment", attributes: ["id", "name"] }], order: [["paymentDate", "DESC"]] },
+          {
+            model: Payment,
+            as: "debtPayments",
+            attributes: ["id", "amount", "createdAt", "description", "departmentId"], // FIXED: createdAt instead of paymentDate
+            include: [{ model: Department, as: "paymentDepartment", attributes: ["id", "name"] }],
+            order: [["createdAt", "DESC"]], // FIXED: Order by createdAt
+          },
         ],
         order: [["createdAt", "DESC"]],
       }),
-      // Debt Payments (paymentDate within range, optionally filter by department)
+      // Debt Payments (createdAt within range, optionally filter by department)
       Payment.findAll({
         where: { departmentId: parseInt(departmentId), ...paymentDateFilter },
         include: [
           { model: Debt, as: "paymentDebt", attributes: ["id", "purpose", "amount", "remainingAmount", "staffId", "nonStaffId"], include: [{ model: Staff, as: "debtStaff", attributes: ["id", "name"] }, { model: NonStaff, as: "debtNonStaff", attributes: ["id", "name"] }] },
           { model: Department, as: "paymentDepartment", attributes: ["id", "name"] },
         ],
-        order: [["paymentDate", "DESC"]],
+        order: [["createdAt", "DESC"]], // FIXED: Order by createdAt
       }),
     ]);
 
@@ -694,8 +715,6 @@ export const getDepartmentDetails = async (req, res) => {
     const totalLiabilities = totalWithdraws + totalExpenses + totalPays + totalAttendanceRemaind + totalAttendanceReceipt;
     const grandTotal = totalAssets - totalLiabilities;
 
-
-
     // Helper to get debtor name
     const getDebtorName = (debt) => {
       if (debt.debtStaff?.name) return debt.debtStaff.name;
@@ -714,42 +733,43 @@ export const getDepartmentDetails = async (req, res) => {
         },
         dateRange: startDate || endDate ? { startDate: startDate || null, endDate: endDate || null } : "all",
         summary: {
-          withdrawals: { total:  (totalWithdraws), totalRaw: totalWithdraws, count: withdrawCount },
-          deposits: { total:  (totalDeposits), totalRaw: totalDeposits, count: depositCount },
-          realizedBenefits: { total:  (totalBenefits), totalRaw: totalBenefits, count: realizedBenefitsCount },
-          inventoryValue: { total:  (totalStockValue), totalRaw: totalStockValue, count: existingStocksCount },
-          pays: { total:  (totalPays), totalRaw: totalPays, count: paysCount },
-          expenses: { total:  (totalExpenses), totalRaw: totalExpenses, count: expensesCount },
-          salesRevenue: { total:  (totalSales), totalRaw: totalSales, count: sellsCount },
-          salesReceipt: { total:  (totalReceipt), totalRaw: totalReceipt },
-          salesRemaind: { total:  (totalRemaind), totalRaw: totalRemaind },
+          withdrawals: { total: (totalWithdraws), totalRaw: totalWithdraws, count: withdrawCount },
+          deposits: { total: (totalDeposits), totalRaw: totalDeposits, count: depositCount },
+          realizedBenefits: { total: (totalBenefits), totalRaw: totalBenefits, count: realizedBenefitsCount },
+          inventoryValue: { total: (totalStockValue), totalRaw: totalStockValue, count: existingStocksCount },
+          pays: { total: (totalPays), totalRaw: totalPays, count: paysCount },
+          expenses: { total: (totalExpenses), totalRaw: totalExpenses, count: expensesCount },
+          salesRevenue: { total: (totalSales), totalRaw: totalSales, count: sellsCount },
+          salesReceipt: { total: (totalReceipt), totalRaw: totalReceipt },
+          salesRemaind: { total: (totalRemaind), totalRaw: totalRemaind },
           staffSalaries: {
-            total:  (totalAttendanceAmount), totalRaw: totalAttendanceAmount, count: attendanceCount,
-            salaryPaid:  (totalAttendanceReceipt), salaryPaidRaw: totalAttendanceReceipt,
-            salaryRemaind:  (totalAttendanceRemaind), salaryRemaindRaw: totalAttendanceRemaind
+            total: (totalAttendanceAmount), totalRaw: totalAttendanceAmount, count: attendanceCount,
+            salaryPaid: (totalAttendanceReceipt), salaryPaidRaw: totalAttendanceReceipt,
+            salaryRemaind: (totalAttendanceRemaind), salaryRemaindRaw: totalAttendanceRemaind
           },
           debts: {
-            total:  (totalDebtAmount), totalRaw: totalDebtAmount, count: debtsCount,
-            totalPaid:  (totalDebtPaid), totalPaidRaw: totalDebtPaid,
-            totalRemaining:  (totalDebtRemaining), totalRemainingRaw: totalDebtRemaining
+            total: (totalDebtAmount), totalRaw: totalDebtAmount, count: debtsCount,
+            totalPaid: (totalDebtPaid), totalPaidRaw: totalDebtPaid,
+            totalRemaining: (totalDebtRemaining), totalRemainingRaw: totalDebtRemaining
           },
           debtPayments: {
-            total:  (totalDebtPayments), totalRaw: totalDebtPayments, count: debtPaymentsCount
+            total: (totalDebtPayments), totalRaw: totalDebtPayments, count: debtPaymentsCount
           },
-          totalIncoming: { total:  (totalIncoming), totalRaw: totalIncoming },
-          totalOutgoing: { total:  (totalOutgoing), totalRaw: totalOutgoing },
-          netCashFlow: { total:  (netCashFlow), totalRaw: netCashFlow },
-          grandTotal: { total:  (grandTotal), totalRaw: grandTotal }
+          totalIncoming: { total: (totalIncoming), totalRaw: totalIncoming },
+          totalOutgoing: { total: (totalOutgoing), totalRaw: totalOutgoing },
+          netCashFlow: { total: (netCashFlow), totalRaw: netCashFlow },
+          grandTotal: { total: (grandTotal), totalRaw: grandTotal }
         },
         details: {
-          withdrawals: withdraws.map(w => ({ id: w.id, amount: parseFloat(w.amount) || 0, amountFormatted:  (parseFloat(w.amount) || 0), createdAt: w.createdAt })),
-          deposits: deposits.map(d => ({ id: d.id, amount: parseFloat(d.amount) || 0, amountFormatted:  (parseFloat(d.amount) || 0), createdAt: d.createdAt })),
-          realizedBenefits: realizedBenefits.map(b => ({ id: b.id, amount: parseFloat(b.amount) || 0, amountFormatted:  (parseFloat(b.amount) || 0), sellId: b.sellId, createdAt: b.createdAt })),
-          existingStocks: existingStocks.map(s => ({ id: s.id, name: s.name, amount: parseFloat(s.amount) || 0, unit_price: parseFloat(s.unit_price) || 0, total_value:  ((parseFloat(s.amount) || 0) * (parseFloat(s.unit_price) || 0)), total_value_raw: (parseFloat(s.amount) || 0) * (parseFloat(s.unit_price) || 0) })),
-          pays: pays.map(p => ({ id: p.id, amount: parseFloat(p.amount) || 0, amountFormatted:  (parseFloat(p.amount) || 0), sellerName: p.paySeller?.fullname || "Unknown", description: p.description, createdAt: p.createdAt })),
-          expenses: expenses.map(e => ({ id: e.id, amount: parseFloat(e.amount) || 0, amountFormatted:  (parseFloat(e.amount) || 0), purpose: e.purpose, by: e.by, description: e.description, createdAt: e.createdAt })),
-          sells: sells.map(s => ({ id: s.id, amount: parseFloat(s.amount) || 0, total: parseFloat(s.total) || 0, totalFormatted:  (parseFloat(s.total) || 0), receipt: parseFloat(s.receipt) || 0, receiptFormatted:  (parseFloat(s.receipt) || 0), remaind: parseFloat(s.remaind) || 0, remaindFormatted:  (parseFloat(s.remaind) || 0), productName: s.sellStockExist?.name || "Unknown", billNumber: s.sellBill?.billNumber || "N/A", createdAt: s.createdAt })),
-          attendances: attendances.map(a => ({ id: a.id, staffId: a.staffId, staffName: a.attendanceStaff?.name || "Unknown", staffFatherName: a.attendanceStaff?.fatherName || "", attendance: a.attendance, salary: parseFloat(a.salary) || 0, salaryFormatted:  (parseFloat(a.salary) || 0), overtime: parseFloat(a.overtime) || 0, overtimeFormatted:  (parseFloat(a.overtime) || 0), total: parseFloat(a.total) || 0, totalFormatted:  (parseFloat(a.total) || 0), receipt: parseFloat(a.receipt) || 0, receiptFormatted:  (parseFloat(a.receipt) || 0), remaind: (parseFloat(a.total) || 0) - (parseFloat(a.receipt) || 0), remaindFormatted:  ((parseFloat(a.total) || 0) - (parseFloat(a.receipt) || 0)), calculated: a.calculated, createdAt: a.createdAt })),
+          withdrawals: withdraws.map(w => ({ id: w.id, amount: parseFloat(w.amount) || 0, amountFormatted: (parseFloat(w.amount) || 0), createdAt: w.createdAt })),
+          deposits: deposits.map(d => ({ id: d.id, amount: parseFloat(d.amount) || 0, amountFormatted: (parseFloat(d.amount) || 0), createdAt: d.createdAt })),
+          realizedBenefits: realizedBenefits.map(b => ({ id: b.id, amount: parseFloat(b.amount) || 0, amountFormatted: (parseFloat(b.amount) || 0), sellId: b.sellId, createdAt: b.createdAt })),
+          existingStocks: existingStocks.map(s => ({ id: s.id, name: s.name, amount: parseFloat(s.amount) || 0, unit_price: parseFloat(s.unit_price) || 0, total_value: ((parseFloat(s.amount) || 0) * (parseFloat(s.unit_price) || 0)), total_value_raw: (parseFloat(s.amount) || 0) * (parseFloat(s.unit_price) || 0) })),
+          pays: pays.map(p => ({ id: p.id, amount: parseFloat(p.amount) || 0, amountFormatted: (parseFloat(p.amount) || 0), sellerName: p.paySeller?.fullname || "Unknown", description: p.description, createdAt: p.createdAt })),
+          expenses: expenses.map(e => ({ id: e.id, amount: parseFloat(e.amount) || 0, amountFormatted: (parseFloat(e.amount) || 0), purpose: e.purpose, by: e.by, description: e.description, createdAt: e.createdAt })),
+          sells: sells.map(s => ({ id: s.id, amount: parseFloat(s.amount) || 0, total: parseFloat(s.total) || 0, totalFormatted: (parseFloat(s.total) || 0), receipt: parseFloat(s.receipt) || 0, receiptFormatted: (parseFloat(s.receipt) || 0), remaind: parseFloat(s.remaind) || 0, remaindFormatted: (parseFloat(s.remaind) || 0), productName: s.sellStockExist?.name || "Unknown", billNumber: s.sellBill?.billNumber || "N/A", createdAt: s.createdAt })),
+          attendances: attendances.map(a => ({ id: a.id, staffId: a.staffId, staffName: a.attendanceStaff?.name || "Unknown", staffFatherName: a.attendanceStaff?.fatherName || "", attendance: a.attendance, salary: parseFloat(a.salary) || 0, salaryFormatted: (parseFloat(a.salary) || 0), overtime: parseFloat(a.overtime) || 0, overtimeFormatted: (parseFloat(a.overtime) || 0), total: parseFloat(a.total) || 0, totalFormatted: (parseFloat(a.total) || 0), receipt: parseFloat(a.receipt) || 0, receiptFormatted: (parseFloat(a.receipt) || 0), remaind: (parseFloat(a.total) || 0) - (parseFloat(a.receipt) || 0), remaindFormatted: ((parseFloat(a.total) || 0) - (parseFloat(a.receipt) || 0)), calculated: a.calculated, createdAt: a.createdAt })),
+          
           // NEW: Debts list (with payments nested)
           debts: debts.map(debt => {
             const debtPaid = parseFloat(debt.amount) - parseFloat(debt.remainingAmount);
@@ -758,23 +778,24 @@ export const getDepartmentDetails = async (req, res) => {
               debtor: getDebtorName(debt),
               purpose: debt.purpose,
               amount: parseFloat(debt.amount),
-              amountFormatted:  (parseFloat(debt.amount)),
+              amountFormatted: (parseFloat(debt.amount)),
               paid: debtPaid,
-              paidFormatted:  (debtPaid),
+              paidFormatted: (debtPaid),
               remaining: parseFloat(debt.remainingAmount),
-              remainingFormatted:  (parseFloat(debt.remainingAmount)),
+              remainingFormatted: (parseFloat(debt.remainingAmount)),
               isActive: debt.isActive,
               createdAt: debt.createdAt,
               payments: debt.debtPayments.map(p => ({
                 id: p.id,
                 amount: parseFloat(p.amount),
-                amountFormatted:  (parseFloat(p.amount)),
-                paymentDate: p.paymentDate,
+                amountFormatted: (parseFloat(p.amount)),
+                paymentDate: p.createdAt, // MAPPED: use createdAt as paymentDate for frontend compatibility
                 description: p.description,
                 department: p.paymentDepartment?.name || null
               }))
             };
           }),
+          
           // NEW: Debt payments list (flat, for reporting)
           debtPayments: debtPayments.map(p => ({
             id: p.id,
@@ -782,8 +803,8 @@ export const getDepartmentDetails = async (req, res) => {
             debtor: p.paymentDebt?.debtStaff?.name || p.paymentDebt?.debtNonStaff?.name || "Unknown",
             debtPurpose: p.paymentDebt?.purpose || "-",
             amount: parseFloat(p.amount),
-            amountFormatted:  (parseFloat(p.amount)),
-            paymentDate: p.paymentDate,
+            amountFormatted: (parseFloat(p.amount)),
+            paymentDate: p.createdAt, // MAPPED: use createdAt as paymentDate for frontend compatibility
             description: p.description,
             department: p.paymentDepartment?.name || "-",
             createdAt: p.createdAt

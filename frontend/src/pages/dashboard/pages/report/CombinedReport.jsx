@@ -4,30 +4,89 @@ import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import moment from "moment-jalaali";
 
+// ── Shamsi DatePicker ──
+import DatePickerRaw from "react-multi-date-picker";
+import persianRaw from "react-date-object/calendars/persian";
+import persian_faRaw from "react-date-object/locales/persian_fa";
+
 import VazirmatnTTF from "../../../../../public/ttf/Vazirmatn.js";
 
-moment.locale("en");
 const BASE_URL = import.meta.env.VITE_BASE_URL;
+
+/* ✅ Vite CJS/ESM interop */
+const unwrap = (mod) => (mod && mod.default ? mod.default : mod);
+const DatePicker = unwrap(DatePickerRaw);
+const persian = unwrap(persianRaw);
+const persian_fa = unwrap(persian_faRaw);
+
+/* ✅ Persian locale once */
+moment.loadPersian({ usePersianDigits: false, dialect: "persian-modern" });
+
+/* ✅ Shamsi formatters — display only */
+const formatShamsi = (date) => {
+  if (!date) return "";
+  try {
+    return moment(date).format("jYYYY/jMM/jDD");
+  } catch {
+    return "";
+  }
+};
+
+const formatShamsiFilename = (date) => {
+  if (!date) return "";
+  try {
+    return moment(date).format("jYYYY-jMM-jDD");
+  } catch {
+    return "";
+  }
+};
+
+/* ✅ Gregorian formatter — for backend storage */
+const formatGregorian = (date) => {
+  if (!date) return "";
+  try {
+    return moment(date).format("YYYY-MM-DD");
+  } catch {
+    return "";
+  }
+};
 
 const CombinedReport = () => {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  
+  // To keep the actual DatePicker state objects
+  const [fromDate, setFromDate] = useState(null);
+  const [toDate, setToDate] = useState(null);
+
   const [loading, setLoading] = useState(false);
 
+  const handleFromChange = (date) => {
+    setFromDate(date);
+    const jsDate = date?.toDate ? date.toDate() : date;
+    setFrom(formatGregorian(jsDate));
+  };
+
+  const handleToChange = (date) => {
+    setToDate(date);
+    const jsDate = date?.toDate ? date.toDate() : date;
+    setTo(formatGregorian(jsDate));
+  };
+
   // Helper: fetch data from multiple endpoints
-  const fetchAllData = async (fromDate, toDate) => {
-    const params = { startDate: fromDate, endDate: toDate, page: 1, limit: 10000 };
+  const fetchAllData = async (fromDateStr, toDateStr) => {
+    const params = { startDate: fromDateStr, endDate: toDateStr, page: 1, limit: 10000 };
 
     const endpoints = [
       { name: "benefits", url: `${BASE_URL}/department/report`, params: { ...params, limit: 10000 } },
-      { name: "receipts", url: `${BASE_URL}/receive/date_range`, params: { from: fromDate, to: toDate } },
-      { name: "payments", url: `${BASE_URL}/pay/date-range`, params: { from: fromDate, to: toDate } },
-      { name: "expenses", url: `${BASE_URL}/expense/date-range`, params: { startDate: fromDate, endDate: toDate } },
-      { name: "salaries", url: `${BASE_URL}/attendance/date-range`, params: { startDate: fromDate, endDate: toDate } },
+      { name: "receipts", url: `${BASE_URL}/receive/date_range`, params: { from: fromDateStr, to: toDateStr } },
+      { name: "payments", url: `${BASE_URL}/pay/date-range`, params: { from: fromDateStr, to: toDateStr } },
+      { name: "expenses", url: `${BASE_URL}/expense/date-range`, params: { startDate: fromDateStr, endDate: toDateStr } },
+      { name: "salaries", url: `${BASE_URL}/attendance/date-range`, params: { startDate: fromDateStr, endDate: toDateStr } },
       // NEW: Debt report (debts created in period)
-      { name: "debts", url: `${BASE_URL}/debts/report`, params: { startDate: fromDate, endDate: toDate, limit: 10000 } },
+      { name: "debts", url: `${BASE_URL}/debts/report`, params: { startDate: fromDateStr, endDate: toDateStr, limit: 10000 } },
       // NEW: Debt payments (payments made in period)
-      { name: "debtPayments", url: `${BASE_URL}/payment/date-range`, params: { startDate: fromDate, endDate: toDate, limit: 10000 } },
+      { name: "debtPayments", url: `${BASE_URL}/payment/date-range`, params: { startDate: fromDateStr, endDate: toDateStr, limit: 10000 } },
     ];
 
     const results = await Promise.all(
@@ -88,9 +147,9 @@ const CombinedReport = () => {
       alert("Please select a date range.");
       return;
     }
-    const fromDate = new Date(from);
-    const toDate = new Date(to);
-    if (fromDate > toDate) {
+    const fromD = new Date(from);
+    const toD = new Date(to);
+    if (fromD > toD) {
       alert("Start date cannot be later than end date.");
       return;
     }
@@ -122,9 +181,11 @@ const CombinedReport = () => {
 
       const pageWidth = doc.internal.pageSize.getWidth();
       const margin = 40;
-      const formattedFrom = moment(from).format("YYYY/MM/DD");
-      const formattedTo = moment(to).format("YYYY/MM/DD");
-      const today = moment().format("YYYY/MM/DD");
+      
+      // Use Shamsi dates for the PDF Title and Filename
+      const formattedFrom = formatShamsi(from);
+      const formattedTo = formatShamsi(to);
+      const today = formatShamsi(new Date());
 
       // Title
       doc.setFontSize(16);
@@ -140,13 +201,11 @@ const CombinedReport = () => {
       const calcTotal = (list, amountField = "amount") =>
         list.reduce((sum, item) => sum + parseFloat(item[amountField] || 0), 0);
 
-      // Existing categories
       const benefitsTotal = calcTotal(benefitsList);
       const receiptsTotal = calcTotal(receiptsList);
       const paymentsTotal = calcTotal(paymentsList);
       const expensesTotal = calcTotal(expensesList);
       const salariesTotal = salariesList.reduce((sum, s) => sum + parseFloat(s.total || 0), 0);
-      // New categories
       const debtsTotal = debtsList.reduce((sum, d) => sum + parseFloat(d.amount), 0);
       const debtPaymentsTotal = debtPaymentsList.reduce((sum, p) => sum + parseFloat(p.amount), 0);
 
@@ -171,7 +230,7 @@ const CombinedReport = () => {
       }
 
       // Helper to add a detailed section (only if data exists)
-      const addDetailSection = (title, headers, rows, totalLabel, totalValue, orientation = "portrait") => {
+      const addDetailSection = (title, headers, rows, totalLabel, totalValue) => {
         if (!rows || rows.length === 0) return;
         doc.addPage();
         doc.setFontSize(14);
@@ -199,7 +258,7 @@ const CombinedReport = () => {
           parseFloat(b.amount).toLocaleString(),
           b.sellId || b.sell_id || "—",
           b.department?.name || "—",
-          moment(b.createdAt).format("YYYY/MM/DD HH:mm"),
+          formatShamsi(b.createdAt), // Using Shamsi here for consistency
         ]);
         addDetailSection("Benefits Details", ["ID", "Amount (AFN)", "Sell ID", "Department", "Created At"], benefitRows, "Total Benefits", benefitsTotal);
       }
@@ -209,7 +268,7 @@ const CombinedReport = () => {
         const receiptRows = receiptsList.map(r => [
           parseFloat(r.amount).toLocaleString(),
           r.customerInfo?.fullname || r.customer?.fullname || "Unknown",
-          moment(r.createdAt).format("YYYY/MM/DD"),
+          formatShamsi(r.createdAt),
           r.id.toString().slice(-8),
         ]);
         addDetailSection("Receipts Details", ["Amount (AFN)", "Customer", "Date", "Receipt ID"], receiptRows, "Total Receipts", receiptsTotal);
@@ -220,7 +279,7 @@ const CombinedReport = () => {
         const paymentRows = paymentsList.map(p => [
           parseFloat(p.amount).toLocaleString(),
           p.sellerInfo?.fullname || p.seller?.fullname || "Unknown",
-          moment(p.createdAt).format("YYYY/MM/DD"),
+          formatShamsi(p.createdAt),
           p.id.toString().slice(-8),
         ]);
         addDetailSection("Supplier Payments Details", ["Amount (AFN)", "Seller", "Date", "Payment ID"], paymentRows, "Total Payments", paymentsTotal);
@@ -233,7 +292,7 @@ const CombinedReport = () => {
           e.purpose || "—",
           e.by || "Unknown",
           e.department?.name || "N/A",
-          moment(e.createdAt).format("YYYY/MM/DD"),
+          formatShamsi(e.createdAt),
           e.id,
         ]);
         addDetailSection("Expenses Details", ["Amount (AFN)", "Purpose", "By", "Department", "Date", "ID"], expenseRows, "Total Expenses", expensesTotal);
@@ -242,11 +301,11 @@ const CombinedReport = () => {
       // 5. Salaries
       if (salariesList.length > 0) {
         const salaryRows = salariesList.map(s => [
-          moment(s.createdAt || s.payment_date).format("YYYY/MM/DD"),
+          formatShamsi(s.createdAt || s.payment_date),
           parseFloat(s.receipt || s.paid_amount || 0).toLocaleString(),
           parseFloat(s.total || s.payable_amount || 0).toLocaleString(),
           s.Staff?.name || s.employee_name || s.staff?.name || "Unknown",
-          s.month || moment(s.createdAt).format("YYYY/MM"),
+          s.month || moment(s.createdAt).format("jYYYY/jMM"),
         ]);
         addDetailSection("Salaries Details", ["Payment Date", "Paid Amount (AFN)", "Total Payable (AFN)", "Employee", "Month"], salaryRows, "Total Salaries Payable", salariesTotal);
       }
@@ -261,7 +320,7 @@ const CombinedReport = () => {
             d.purpose || "-",
             parseFloat(d.amount).toLocaleString(),
             parseFloat(d.remainingAmount).toLocaleString(),
-            moment(d.createdAt).format("YYYY/MM/DD"),
+            formatShamsi(d.createdAt),
             d.isActive ? "Active" : "Settled",
           ];
         });
@@ -277,7 +336,7 @@ const CombinedReport = () => {
             debtor,
             p.paymentDebt?.purpose || "-",
             parseFloat(p.amount).toLocaleString(),
-            moment(p.paymentDate).format("YYYY/MM/DD"),
+            formatShamsi(p.paymentDate || p.createdAt),
             p.description || "-",
             p.paymentDepartment?.name || "-",
           ];
@@ -294,7 +353,8 @@ const CombinedReport = () => {
         doc.text(`${i} / ${pageCount}`, pageWidth - margin, pageHeight - 30, { align: "right" });
       }
 
-      doc.save(`Combined_Report_${formattedFrom}_to_${formattedTo}.pdf`);
+      // Filename with Shamsi dates
+      doc.save(`Combined_Report_${formatShamsiFilename(from)}_to_${formatShamsiFilename(to)}.pdf`);
     } catch (err) {
       console.error("Error generating combined report:", err);
       alert("Failed to generate report. Check console for details.");
@@ -310,16 +370,41 @@ const CombinedReport = () => {
         Generate a single PDF with summary and detailed data for Benefits, Receipts, Supplier Payments, Expenses, Salaries, Debts, and Debt Payments.
         Only sections with data will be included.
       </p>
+      
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <div>
-          <label className="block text-sm font-medium text-gray-700">Start Date</label>
-          <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="mt-1 w-full border p-2 rounded" />
+        {/* Start Date */}
+        <div className="space-y-1">
+          <label className="text-sm font-medium text-gray-700">Start Date</label>
+          <DatePicker
+            value={fromDate}
+            onChange={handleFromChange}
+            calendar={persian}
+            locale={persian_fa}
+            calendarPosition="bottom-right"
+            format="YYYY/MM/DD"
+            editable={false}
+            inputClass="w-full border p-2.5 rounded bg-white text-black cursor-pointer"
+            placeholder="Select Start Date"
+          />
         </div>
-        <div>
-          <label className="block text-sm font-medium text-gray-700">End Date</label>
-          <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="mt-1 w-full border p-2 rounded" />
+
+        {/* End Date */}
+        <div className="space-y-1">
+          <label className="text-sm font-medium text-gray-700">End Date</label>
+          <DatePicker
+            value={toDate}
+            onChange={handleToChange}
+            calendar={persian}
+            locale={persian_fa}
+            calendarPosition="bottom-right"
+            format="YYYY/MM/DD"
+            editable={false}
+            inputClass="w-full border p-2.5 rounded bg-white text-black cursor-pointer"
+            placeholder="Select End Date"
+          />
         </div>
       </div>
+
       <button
         onClick={handleDownload}
         disabled={loading || !from || !to}

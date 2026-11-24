@@ -30,7 +30,8 @@ const EXPENSE_CATEGORIES = [
   { en: "Salaries Tax", fa: "مالیه معاشات" },
   { en: "Rent Tax", fa: "مالیه کرایه" },
   { en: "Quarterly Tax", fa: "مالیه ربع وار" },
-  { en: "Net Revenue Tax", fa: "مالیه عواید خالص" }
+  { en: "Net Revenue Tax", fa: "مالیه عواید خالص" },
+  { en: "Differenc Of Currency", fa: "تفاوت ارز" }
 ];
 
 /* ✅ Vite CJS/ESM interop */
@@ -285,7 +286,7 @@ const ExpenseDateDownload = () => {
           Number(expense.amount).toLocaleString(),
           expense.purpose || "—",
           expense.by || "Unknown",
-          expense.department?.name || "N/A",
+          expense.expenseDepartment?.name || "N/A",
           expense.description?.substring(0, 50) || "—",
         ]);
 

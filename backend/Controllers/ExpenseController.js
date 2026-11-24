@@ -19,9 +19,7 @@ export const createExpense = async (req, res) => {
       });
     }
 
-    if (Number(amount) < 0) {
-      return res.status(400).json({ message: "Amount must be >= 0" });
-    }
+    // ✅ REMOVED the < 0 check to allow negative amounts
 
     // Check if department exists
     const department = await Department.findByPk(departmentId, { transaction });
@@ -34,7 +32,7 @@ export const createExpense = async (req, res) => {
       { 
         purpose, 
         by, 
-        amount: Number(amount), 
+        amount: Number(amount), // ✅ Will accept negative numbers
         departmentId: parseInt(departmentId),
         description 
       },
@@ -48,7 +46,7 @@ export const createExpense = async (req, res) => {
       include: [
         {
           model: Department,
-          as: "expenseDepartment", // Fixed: changed from "department" to "expenseDepartment"
+          as: "expenseDepartment",
           attributes: ["id", "name", "isActive"]
         }
       ]
@@ -80,24 +78,18 @@ export const getExpenses = async (req, res) => {
     // Build filter conditions
     const where = {};
     
-    // Filter by department (uses expenses_department_id_idx index)
     if (req.query.departmentId) {
       where.departmentId = parseInt(req.query.departmentId);
     }
 
-    // ✅ Filter by purpose (exact match).
-    // Use ?purpose=... from the frontend filter dropdown.
     if (req.query.purpose) {
       where.purpose = req.query.purpose;
     }
 
-    // ✅ Filter by purpose partial match (optional).
-    // Use ?purposeLike=Repair to find "Repair Rent", "Home Repair", etc.
     if (req.query.purposeLike) {
       where.purpose = { [Op.like]: `%${req.query.purposeLike}%` };
     }
     
-    // Filter by date range (uses expenses_dept_created_idx composite index)
     if (req.query.startDate && req.query.endDate) {
       const startDate = new Date(req.query.startDate);
       const endDate = new Date(req.query.endDate);
@@ -115,7 +107,6 @@ export const getExpenses = async (req, res) => {
       };
     }
     
-    // Filter by amount range
     if (req.query.minAmount) {
       where.amount = { [Op.gte]: parseFloat(req.query.minAmount) };
     }
@@ -123,12 +114,10 @@ export const getExpenses = async (req, res) => {
       where.amount = { ...where.amount, [Op.lte]: parseFloat(req.query.maxAmount) };
     }
     
-    // Filter by calculated status
     if (req.query.calculated !== undefined) {
       where.calculated = req.query.calculated === 'true';
     }
     
-    // Search by purpose, by, or description (basic text search)
     if (req.query.search) {
       where[Op.or] = [
         { purpose: { [Op.like]: `%${req.query.search}%` } },
@@ -151,7 +140,6 @@ export const getExpenses = async (req, res) => {
       ]
     });
 
-    // Calculate total amount for the filtered results
     const totalAmount = rows.reduce((sum, expense) => sum + parseFloat(expense.amount), 0);
 
     res.json({
@@ -162,7 +150,7 @@ export const getExpenses = async (req, res) => {
       currentPage: page,
       limit: limit,
       totalAmount: totalAmount,
-      filters: req.query // echo back filters for debugging
+      filters: req.query
     });
   } catch (error) {
     console.error(error);
@@ -182,7 +170,7 @@ export const getExpenseById = async (req, res) => {
       include: [
         {
           model: Department,
-          as: "expenseDepartment", // Fixed: changed from "department" to "expenseDepartment"
+          as: "expenseDepartment",
           attributes: ["id", "name", "isActive"]
         }
       ]
@@ -221,12 +209,8 @@ export const updateExpense = async (req, res) => {
       return res.status(404).json({ message: "Expense not found" });
     }
 
-    if (amount !== undefined && Number(amount) < 0) {
-      await transaction.rollback();
-      return res.status(400).json({ message: "Amount must be >= 0" });
-    }
+    // ✅ REMOVED the < 0 check to allow negative amounts
 
-    // If departmentId is being changed, verify new department exists
     if (departmentId && departmentId !== expense.departmentId) {
       const department = await Department.findByPk(departmentId, { transaction });
       if (!department) {
@@ -239,7 +223,7 @@ export const updateExpense = async (req, res) => {
       {
         purpose: purpose ?? expense.purpose,
         by: by ?? expense.by,
-        amount: amount !== undefined ? Number(amount) : expense.amount,
+        amount: amount !== undefined ? Number(amount) : expense.amount, // ✅ Will accept negative
         departmentId: departmentId !== undefined ? parseInt(departmentId) : expense.departmentId,
         description: description ?? expense.description,
       },
@@ -248,12 +232,11 @@ export const updateExpense = async (req, res) => {
 
     await transaction.commit();
 
-    // Fetch updated expense with department info
     const updatedExpense = await Expense.findByPk(expense.id, {
       include: [
         {
           model: Department,
-          as: "expenseDepartment", // Fixed: changed from "department" to "expenseDepartment"
+          as: "expenseDepartment",
           attributes: ["id", "name", "isActive"]
         }
       ]
@@ -306,11 +289,10 @@ export const deleteExpense = async (req, res) => {
 };
 
 /* ==============================
-   Get Expenses by Date Range (Fixed)
+   Get Expenses by Date Range
 ================================ */
 export const getExpensesByDateRange = async (req, res) => {
   try {
-    // ✅ Added purpose to the destructured query
     let { from, to, startDate, endDate, departmentId, purpose } = req.query;
     
     const fromDateParam = from || startDate;
@@ -334,7 +316,6 @@ export const getExpensesByDateRange = async (req, res) => {
     fromDate.setHours(0, 0, 0, 0);
     toDate.setHours(23, 59, 59, 999);
 
-    // ✅ Build dynamic where clause
     const where = {
       createdAt: {
         [Op.between]: [fromDate, toDate],
@@ -345,12 +326,9 @@ export const getExpensesByDateRange = async (req, res) => {
       where.departmentId = parseInt(departmentId);
     }
 
-    // ✅ Add purpose filter if provided
     if (purpose) {
       where.purpose = purpose;
     }
-
-    console.log(`Fetching expenses from ${fromDate} to ${toDate}${departmentId ? ` for department ${departmentId}` : ''}${purpose ? ` for purpose ${purpose}` : ''}`);
 
     const expenses = await Expense.findAll({
       where,
@@ -364,10 +342,9 @@ export const getExpensesByDateRange = async (req, res) => {
       order: [["createdAt", "DESC"]],
     });
 
-    // Summary statistics
     const summary = {
       totalCount: expenses.length,
-      totalAmount: expenses.reduce((sum, e) => sum + parseFloat(e.amount), 0),
+      totalAmount: expenses.reduce((sum, e) => sum + parseFloat(e.amount), 0), // ✅ Correctly sums negatives
       averageAmount: expenses.length > 0 
         ? expenses.reduce((sum, e) => sum + parseFloat(e.amount), 0) / expenses.length 
         : 0,
@@ -434,7 +411,6 @@ export const getExpensesByMonth = async (req, res) => {
       });
     }
 
-    // Calculate month boundaries
     const startDate = new Date(parseInt(year), parseInt(month) - 1, 1);
     const endDate = new Date(parseInt(year), parseInt(month), 0);
     endDate.setHours(23, 59, 59, 999);
@@ -454,7 +430,7 @@ export const getExpensesByMonth = async (req, res) => {
       include: [
         {
           model: Department,
-          as: "expenseDepartment", // Fixed: changed from "department" to "expenseDepartment"
+          as: "expenseDepartment",
           attributes: ["id", "name"]
         }
       ],
@@ -489,23 +465,19 @@ export const getDepartmentExpenseSummary = async (req, res) => {
     const { departmentId } = req.params;
     const { year, month } = req.query;
 
-    // Validate department exists
     const department = await Department.findByPk(departmentId);
     if (!department) {
       return res.status(404).json({ message: "Department not found" });
     }
 
-    // Build date filters
     const where = { departmentId: parseInt(departmentId) };
     
     if (year && month) {
-      // Filter by specific month
       const startDate = new Date(year, month - 1, 1);
       const endDate = new Date(year, month, 0);
       endDate.setHours(23, 59, 59, 999);
       where.createdAt = { [Op.between]: [startDate, endDate] };
     } else if (year) {
-      // Filter by specific year
       const startDate = new Date(year, 0, 1);
       const endDate = new Date(year, 11, 31);
       endDate.setHours(23, 59, 59, 999);

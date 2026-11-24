@@ -547,13 +547,14 @@ export const deleteReceive = async (req, res) => {
   }
 };
 
+
 export const getReceivesByDateRange = async (req, res) => {
   const { from, to, customerId } = req.query;
 
   if (!from || !to) {
     return res.status(400).json({
       success: false,
-      message: 'from and to dates are required',
+      message: "from and to dates are required",
     });
   }
 
@@ -572,11 +573,17 @@ export const getReceivesByDateRange = async (req, res) => {
       include: [
         {
           model: Customer,
-          as: 'receiveCustomer',
-          attributes: ['id', 'fullname', 'phoneNumber'],
+          as: "receiveCustomer",
+          attributes: ["id", "fullname", "phoneNumber"],
+        },
+        {
+          model: Department,
+          as: "receiveDepartment", // 👈 Ensure this alias matches your model association
+          attributes: ["id", "name"], // Add any other department fields you need
+          required: false, // Left join in case department is missing
         },
       ],
-      order: [['createdAt', 'DESC']],
+      order: [["createdAt", "DESC"]],
     });
 
     const totalAmount = receives.reduce(
@@ -586,7 +593,7 @@ export const getReceivesByDateRange = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      message: 'Receives fetched successfully',
+      message: "Receives fetched successfully",
       data: {
         receives,
         totalCount: receives.length,
@@ -599,10 +606,10 @@ export const getReceivesByDateRange = async (req, res) => {
       },
     });
   } catch (error) {
-    console.error('Error in getReceivesByDateRange:', error);
+    console.error("Error in getReceivesByDateRange:", error);
     return res.status(500).json({
       success: false,
-      message: 'Error fetching receives',
+      message: "Error fetching receives",
       error: error.message,
     });
   }

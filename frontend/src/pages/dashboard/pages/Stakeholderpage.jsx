@@ -2,12 +2,46 @@ import React, { useState, useEffect } from "react";
 import axios from "axios";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
-import moment from "moment";
+import moment from "moment-jalaali";
 import * as XLSX from "xlsx";
 import { saveAs } from "file-saver";
 import { useSelector } from "react-redux";
 
+// ── Shamsi DatePicker ──
+import DatePickerRaw from "react-multi-date-picker";
+import persianRaw from "react-date-object/calendars/persian";
+import persian_faRaw from "react-date-object/locales/persian_fa";
+
+/* ✅ Vite CJS/ESM interop */
+const unwrap = (mod) => (mod && mod.default ? mod.default : mod);
+const DatePicker = unwrap(DatePickerRaw);
+const persian = unwrap(persianRaw);
+const persian_fa = unwrap(persian_faRaw);
+
+/* ✅ Persian locale setup */
+moment.loadPersian({ usePersianDigits: false, dialect: "persian-modern" });
+
 const BASE_URL = import.meta.env.VITE_BASE_URL || "http://localhost:5000/api";
+
+// ✅ Shamsi formatter for UI & Exports
+const formatShamsi = (date, includeTime = false) => {
+  if (!date) return "-";
+  try {
+    return moment(date).format(includeTime ? "jYYYY/jMM/jDD HH:mm" : "jYYYY/jMM/jDD");
+  } catch {
+    return "-";
+  }
+};
+
+// ✅ Gregorian formatter for backend API
+const formatGregorian = (date) => {
+  if (!date) return "";
+  try {
+    return moment(date).format("YYYY-MM-DD");
+  } catch {
+    return "";
+  }
+};
 
 const Stakeholderpage = () => {
   const { currentUser } = useSelector((state) => state.user);
@@ -17,8 +51,14 @@ const Stakeholderpage = () => {
   const [loading, setLoading] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState("");
+  
+  // Date states
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
+  
+  // DatePicker object states
+  const [fromDateObj, setFromDateObj] = useState(null);
+  const [toDateObj, setToDateObj] = useState(null);
 
   // Toggle states
   const [showSellsDetails, setShowSellsDetails] = useState(false);
@@ -79,13 +119,27 @@ const Stakeholderpage = () => {
     fetchDetails();
   }, [selectedDept, startDate, endDate]);
 
-const formatCurrency = (amount) => {
-  return new Intl.NumberFormat("fa-af", {
-    style: "currency",
-    currency: "AFN", // using uppercase AFN (ISO code)
-    minimumFractionDigits: 2,
-  }).format(amount);
-};
+  // Date Handlers
+  const handleFromChange = (date) => {
+    setFromDateObj(date);
+    const jsDate = date?.toDate ? date.toDate() : date;
+    setStartDate(formatGregorian(jsDate));
+  };
+
+  const handleToChange = (date) => {
+    setToDateObj(date);
+    const jsDate = date?.toDate ? date.toDate() : date;
+    setEndDate(formatGregorian(jsDate));
+  };
+
+  const formatCurrency = (amount) => {
+    return new Intl.NumberFormat("fa-af", {
+      style: "currency",
+      currency: "AFN",
+      minimumFractionDigits: 2,
+    }).format(amount);
+  };
+
   const formatNumber = (num) => {
     return new Intl.NumberFormat("en-US").format(num);
   };
@@ -100,18 +154,20 @@ const formatCurrency = (amount) => {
     try {
       const doc = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4" });
       const deptName = stats.department?.name || "Unknown";
+      
       let dateRangeText = "All time";
       if (stats.dateRange !== "all") {
-        const from = stats.dateRange.startDate || "Any";
-        const to = stats.dateRange.endDate || "Any";
+        const from = stats.dateRange.startDate ? formatShamsi(stats.dateRange.startDate) : "Any";
+        const to = stats.dateRange.endDate ? formatShamsi(stats.dateRange.endDate) : "Any";
         dateRangeText = `${from} → ${to}`;
       }
+      
       const title = `Department Financial Details - ${deptName}`;
       doc.setFontSize(16);
       doc.text(title, doc.internal.pageSize.width / 2, 50, { align: "center" });
       doc.setFontSize(11);
       doc.text(`Date Range: ${dateRangeText}`, doc.internal.pageSize.width / 2, 75, { align: "center" });
-      doc.text(`Generated on: ${moment().format("YYYY-MM-DD HH:mm:ss")}`, doc.internal.pageSize.width / 2, 95, { align: "center" });
+      doc.text(`Generated on: ${formatShamsi(new Date(), true)}`, doc.internal.pageSize.width / 2, 95, { align: "center" });
 
       // Main summary table
       const tableData = [
@@ -161,7 +217,7 @@ const formatCurrency = (amount) => {
           a.totalFormatted,
           a.receiptFormatted,
           a.remaindFormatted,
-          moment(a.createdAt).format("YYYY-MM-DD"),
+          formatShamsi(a.createdAt),
         ]);
         autoTable(doc, {
           startY: 70,
@@ -182,7 +238,7 @@ const formatCurrency = (amount) => {
         const depositsBody = stats.details.deposits.map((d) => [
           d.id,
           d.amountFormatted,
-          moment(d.createdAt).format("YYYY-MM-DD HH:mm"),
+          formatShamsi(d.createdAt, true),
         ]);
         autoTable(doc, {
           startY: 70,
@@ -205,7 +261,7 @@ const formatCurrency = (amount) => {
           p.amountFormatted,
           p.sellerName || "Unknown",
           p.description || "-",
-          moment(p.createdAt).format("YYYY-MM-DD HH:mm"),
+          formatShamsi(p.createdAt, true),
         ]);
         autoTable(doc, {
           startY: 70,
@@ -231,7 +287,7 @@ const formatCurrency = (amount) => {
           s.receiptFormatted,
           s.remaindFormatted,
           s.billNumber || "N/A",
-          moment(s.createdAt).format("YYYY-MM-DD"),
+          formatShamsi(s.createdAt),
         ]);
         autoTable(doc, {
           startY: 70,
@@ -255,7 +311,7 @@ const formatCurrency = (amount) => {
           e.purpose || "-",
           e.by || "Unknown",
           e.description || "-",
-          moment(e.createdAt).format("YYYY-MM-DD HH:mm"),
+          formatShamsi(e.createdAt, true),
         ]);
         autoTable(doc, {
           startY: 70,
@@ -281,7 +337,7 @@ const formatCurrency = (amount) => {
           d.paidFormatted,
           d.remainingFormatted,
           d.isActive ? "Active" : "Settled",
-          moment(d.createdAt).format("YYYY-MM-DD"),
+          formatShamsi(d.createdAt),
         ]);
         autoTable(doc, {
           startY: 70,
@@ -304,7 +360,7 @@ const formatCurrency = (amount) => {
           p.debtor,
           p.debtPurpose,
           p.amountFormatted,
-          moment(p.paymentDate).format("YYYY-MM-DD"),
+          formatShamsi(p.paymentDate),
           p.department,
         ]);
         autoTable(doc, {
@@ -325,7 +381,8 @@ const formatCurrency = (amount) => {
         doc.setPage(i);
         doc.text(`${i}/${pageCount}`, pageWidth - 40, pageHeight - 30, { align: "right" });
       }
-      doc.save(`department_${stats.department.id}_details_${moment().format("YYYY-MM-DD")}.pdf`);
+      
+      doc.save(`department_${stats.department.id}_details_${moment().format("jYYYY-jMM-jDD")}.pdf`);
     } catch (err) {
       console.error("PDF generation error:", err);
       alert("Failed to generate PDF");
@@ -344,13 +401,19 @@ const formatCurrency = (amount) => {
     try {
       const workbook = XLSX.utils.book_new();
 
-      // Summary Sheet
+      let dateRangeStr = "All time";
+      if (stats.dateRange !== "all") {
+        const start = stats.dateRange.startDate ? formatShamsi(stats.dateRange.startDate) : "Any";
+        const end = stats.dateRange.endDate ? formatShamsi(stats.dateRange.endDate) : "Any";
+        dateRangeStr = `${start} → ${end}`;
+      }
+
       const summaryData = [
         ["Department Financial Details"],
         ["Department Name", stats.department.name],
         ["Department ID", stats.department.id],
-        ["Date Range", stats.dateRange === "all" ? "All time" : `${stats.dateRange.startDate || "Any"} → ${stats.dateRange.endDate || "Any"}`],
-        ["Generated On", moment().format("YYYY-MM-DD HH:mm:ss")],
+        ["Date Range", dateRangeStr],
+        ["Generated On", formatShamsi(new Date(), true)],
         [],
         ["Category", "Total Amount (USD)", "Number of Records"],
         ["Withdrawals", stats.summary.withdrawals.totalRaw, stats.summary.withdrawals.count],
@@ -376,7 +439,6 @@ const formatCurrency = (amount) => {
       summarySheet["!cols"] = [{ wch: 25 }, { wch: 20 }, { wch: 15 }];
       XLSX.utils.book_append_sheet(workbook, summarySheet, "Summary");
 
-      // Attendance Sheet
       if (stats.details.attendances && stats.details.attendances.length > 0) {
         const attendanceData = [
           ["ID", "Staff Name", "Father Name", "Salary", "Overtime", "Total", "Paid", "Remaind", "Date"],
@@ -389,34 +451,31 @@ const formatCurrency = (amount) => {
             a.total,
             a.receipt,
             a.remaind,
-            moment(a.createdAt).format("YYYY-MM-DD"),
+            formatShamsi(a.createdAt),
           ]),
         ];
         const attendanceSheet = XLSX.utils.aoa_to_sheet(attendanceData);
         XLSX.utils.book_append_sheet(workbook, attendanceSheet, "Attendance");
       }
 
-      // Deposits Sheet
       if (stats.details.deposits && stats.details.deposits.length > 0) {
         const depositsData = [
           ["ID", "Amount", "Date"],
-          ...stats.details.deposits.map((d) => [d.id, d.amount, moment(d.createdAt).format("YYYY-MM-DD HH:mm")]),
+          ...stats.details.deposits.map((d) => [d.id, d.amount, formatShamsi(d.createdAt, true)]),
         ];
         const depositsSheet = XLSX.utils.aoa_to_sheet(depositsData);
         XLSX.utils.book_append_sheet(workbook, depositsSheet, "Deposits");
       }
 
-      // Pays Sheet
       if (stats.details.pays && stats.details.pays.length > 0) {
         const paysData = [
           ["ID", "Amount", "Seller Name", "Description", "Date"],
-          ...stats.details.pays.map((p) => [p.id, p.amount, p.sellerName || "Unknown", p.description || "-", moment(p.createdAt).format("YYYY-MM-DD HH:mm")]),
+          ...stats.details.pays.map((p) => [p.id, p.amount, p.sellerName || "Unknown", p.description || "-", formatShamsi(p.createdAt, true)]),
         ];
         const paysSheet = XLSX.utils.aoa_to_sheet(paysData);
         XLSX.utils.book_append_sheet(workbook, paysSheet, "Pays");
       }
 
-      // Sells Sheet
       if (stats.details.sells && stats.details.sells.length > 0) {
         const sellsData = [
           ["ID", "Product", "Quantity", "Total", "Receipt", "Remaind", "Bill Number", "Date"],
@@ -428,24 +487,22 @@ const formatCurrency = (amount) => {
             s.receipt,
             s.remaind,
             s.billNumber || "N/A",
-            moment(s.createdAt).format("YYYY-MM-DD"),
+            formatShamsi(s.createdAt),
           ]),
         ];
         const sellsSheet = XLSX.utils.aoa_to_sheet(sellsData);
         XLSX.utils.book_append_sheet(workbook, sellsSheet, "Sells");
       }
 
-      // Expenses Sheet
       if (stats.details.expenses && stats.details.expenses.length > 0) {
         const expensesData = [
           ["ID", "Amount", "Purpose", "Created By", "Description", "Date"],
-          ...stats.details.expenses.map((e) => [e.id, e.amount, e.purpose || "-", e.by || "Unknown", e.description || "-", moment(e.createdAt).format("YYYY-MM-DD HH:mm")]),
+          ...stats.details.expenses.map((e) => [e.id, e.amount, e.purpose || "-", e.by || "Unknown", e.description || "-", formatShamsi(e.createdAt, true)]),
         ];
         const expensesSheet = XLSX.utils.aoa_to_sheet(expensesData);
         XLSX.utils.book_append_sheet(workbook, expensesSheet, "Expenses");
       }
 
-      // Stock Sheet
       if (stats.details.existingStocks && stats.details.existingStocks.length > 0) {
         const stockData = [
           ["ID", "Name", "Quantity", "Unit Price", "Total Value"],
@@ -455,7 +512,6 @@ const formatCurrency = (amount) => {
         XLSX.utils.book_append_sheet(workbook, stockSheet, "Existing Stock");
       }
 
-      // Debts Sheet
       if (stats.details.debts && stats.details.debts.length > 0) {
         const debtsData = [
           ["ID", "Debtor", "Purpose", "Total", "Paid", "Remaining", "Status", "Created At"],
@@ -467,14 +523,13 @@ const formatCurrency = (amount) => {
             d.paid,
             d.remaining,
             d.isActive ? "Active" : "Settled",
-            moment(d.createdAt).format("YYYY-MM-DD"),
+            formatShamsi(d.createdAt),
           ]),
         ];
         const debtsSheet = XLSX.utils.aoa_to_sheet(debtsData);
         XLSX.utils.book_append_sheet(workbook, debtsSheet, "Debts");
       }
 
-      // Debt Payments Sheet
       if (stats.details.debtPayments && stats.details.debtPayments.length > 0) {
         const paymentsData = [
           ["ID", "Debt ID", "Debtor", "Debt Purpose", "Amount", "Payment Date", "Department", "Created At"],
@@ -484,9 +539,9 @@ const formatCurrency = (amount) => {
             p.debtor,
             p.debtPurpose,
             p.amount,
-            moment(p.paymentDate).format("YYYY-MM-DD"),
+            formatShamsi(p.paymentDate),
             p.department,
-            moment(p.createdAt).format("YYYY-MM-DD HH:mm"),
+            formatShamsi(p.createdAt, true),
           ]),
         ];
         const paymentsSheet = XLSX.utils.aoa_to_sheet(paymentsData);
@@ -495,7 +550,7 @@ const formatCurrency = (amount) => {
 
       const excelBuffer = XLSX.write(workbook, { bookType: "xlsx", type: "array" });
       const blob = new Blob([excelBuffer], { type: "application/octet-stream" });
-      saveAs(blob, `department_${stats.department.id}_details_${moment().format("YYYY-MM-DD")}.xlsx`);
+      saveAs(blob, `department_${stats.department.id}_details_${moment().format("jYYYY-jMM-jDD")}.xlsx`);
     } catch (err) {
       console.error("Excel generation error:", err);
       alert("Failed to generate Excel");
@@ -525,33 +580,45 @@ const formatCurrency = (amount) => {
         </select>
       </div>
 
-      {/* Date Range Picker */}
-      <div className="mb-6 flex flex-wrap gap-4">
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">Start Date</label>
-          <input
-            type="date"
-            value={startDate}
-            onChange={(e) => setStartDate(e.target.value)}
-            className="border border-gray-300 rounded-lg px-3 py-2 w-40"
+      {/* Date Range Picker (Shamsi) */}
+      <div className="mb-6 flex flex-wrap gap-4 items-end">
+        <div className="space-y-1">
+          <label className="block text-sm font-medium text-gray-700">Start Date</label>
+          <DatePicker
+            value={fromDateObj}
+            onChange={handleFromChange}
+            calendar={persian}
+            locale={persian_fa}
+            calendarPosition="bottom-right"
+            format="YYYY/MM/DD"
+            editable={false}
+            inputClass="border border-gray-300 rounded-lg px-3 py-2 w-40 bg-white cursor-pointer"
+            placeholder="Select Start Date"
           />
         </div>
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">End Date</label>
-          <input
-            type="date"
-            value={endDate}
-            onChange={(e) => setEndDate(e.target.value)}
-            className="border border-gray-300 rounded-lg px-3 py-2 w-40"
+        <div className="space-y-1">
+          <label className="block text-sm font-medium text-gray-700">End Date</label>
+          <DatePicker
+            value={toDateObj}
+            onChange={handleToChange}
+            calendar={persian}
+            locale={persian_fa}
+            calendarPosition="bottom-right"
+            format="YYYY/MM/DD"
+            editable={false}
+            inputClass="border border-gray-300 rounded-lg px-3 py-2 w-40 bg-white cursor-pointer"
+            placeholder="Select End Date"
           />
         </div>
-        {(startDate || endDate) && (
+        {(fromDateObj || toDateObj) && (
           <button
             onClick={() => {
               setStartDate("");
               setEndDate("");
+              setFromDateObj(null);
+              setToDateObj(null);
             }}
-            className="self-end px-4 py-2 text-sm bg-gray-200 hover:bg-gray-300 rounded-lg"
+            className="px-4 py-2 text-sm bg-gray-200 hover:bg-gray-300 rounded-lg h-[42px]"
           >
             Clear Dates
           </button>
@@ -596,7 +663,7 @@ const formatCurrency = (amount) => {
             </p>
             <p className="text-sm text-gray-600">
               <span className="font-semibold">Date Range:</span>{" "}
-              {stats.dateRange === "all" ? "All time" : `${stats.dateRange.startDate || "Any"} → ${stats.dateRange.endDate || "Any"}`}
+              {stats.dateRange === "all" ? "All time" : `${formatShamsi(stats.dateRange.startDate)} → ${formatShamsi(stats.dateRange.endDate)}`}
             </p>
           </div>
 
@@ -731,7 +798,7 @@ const formatCurrency = (amount) => {
                           <td className="px-4 py-2 text-sm text-right font-semibold">{a.totalFormatted}</td>
                           <td className="px-4 py-2 text-sm text-right bg-emerald-50">{a.receiptFormatted}</td>
                           <td className="px-4 py-2 text-sm text-right bg-orange-50">{a.remaindFormatted}</td>
-                          <td className="px-4 py-2 text-sm">{moment(a.createdAt).format("YYYY-MM-DD")}</td>
+                          <td className="px-4 py-2 text-sm">{formatShamsi(a.createdAt)}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -754,7 +821,7 @@ const formatCurrency = (amount) => {
                     <thead className="bg-gray-100"><tr><th>ID</th><th>Amount</th><th>Date</th></tr></thead>
                     <tbody>
                       {stats.details.deposits.map(d => (
-                        <tr key={d.id} className="border-t"><td className="px-4 py-2 text-sm">{d.id}</td><td className="px-4 py-2 text-sm text-right">{d.amountFormatted}</td><td className="px-4 py-2 text-sm">{moment(d.createdAt).format("YYYY-MM-DD HH:mm")}</td></tr>
+                        <tr key={d.id} className="border-t"><td className="px-4 py-2 text-sm">{d.id}</td><td className="px-4 py-2 text-sm text-right">{d.amountFormatted}</td><td className="px-4 py-2 text-sm">{formatShamsi(d.createdAt, true)}</td></tr>
                       ))}
                     </tbody>
                   </table>
@@ -776,7 +843,7 @@ const formatCurrency = (amount) => {
                     <thead className="bg-gray-100"><tr><th>ID</th><th>Amount</th><th>Seller</th><th>Description</th><th>Date</th></tr></thead>
                     <tbody>
                       {stats.details.pays.map(p => (
-                        <tr key={p.id} className="border-t"><td className="px-4 py-2 text-sm">{p.id}</td><td className="px-4 py-2 text-sm text-right">{p.amountFormatted}</td><td className="px-4 py-2 text-sm">{p.sellerName || "Unknown"}</td><td className="px-4 py-2 text-sm">{p.description || "-"}</td><td className="px-4 py-2 text-sm">{moment(p.createdAt).format("YYYY-MM-DD HH:mm")}</td></tr>
+                        <tr key={p.id} className="border-t"><td className="px-4 py-2 text-sm">{p.id}</td><td className="px-4 py-2 text-sm text-right">{p.amountFormatted}</td><td className="px-4 py-2 text-sm">{p.sellerName || "Unknown"}</td><td className="px-4 py-2 text-sm">{p.description || "-"}</td><td className="px-4 py-2 text-sm">{formatShamsi(p.createdAt, true)}</td></tr>
                       ))}
                     </tbody>
                   </table>
@@ -798,7 +865,7 @@ const formatCurrency = (amount) => {
                     <thead className="bg-gray-100"><tr><th>ID</th><th>Product</th><th>Qty</th><th>Total</th><th>Receipt</th><th>Remaind</th><th>Bill #</th><th>Date</th></tr></thead>
                     <tbody>
                       {stats.details.sells.map(s => (
-                        <tr key={s.id} className="border-t"><td className="px-4 py-2 text-sm">{s.id}</td><td className="px-4 py-2 text-sm">{s.productName || "Unknown"}</td><td className="px-4 py-2 text-sm text-right">{formatNumber(s.amount)}</td><td className="px-4 py-2 text-sm text-right">{s.totalFormatted}</td><td className="px-4 py-2 text-sm text-right bg-emerald-50">{s.receiptFormatted}</td><td className="px-4 py-2 text-sm text-right bg-orange-50">{s.remaindFormatted}</td><td className="px-4 py-2 text-sm">{s.billNumber || "N/A"}</td><td className="px-4 py-2 text-sm">{moment(s.createdAt).format("YYYY-MM-DD")}</td></tr>
+                        <tr key={s.id} className="border-t"><td className="px-4 py-2 text-sm">{s.id}</td><td className="px-4 py-2 text-sm">{s.productName || "Unknown"}</td><td className="px-4 py-2 text-sm text-right">{formatNumber(s.amount)}</td><td className="px-4 py-2 text-sm text-right">{s.totalFormatted}</td><td className="px-4 py-2 text-sm text-right bg-emerald-50">{s.receiptFormatted}</td><td className="px-4 py-2 text-sm text-right bg-orange-50">{s.remaindFormatted}</td><td className="px-4 py-2 text-sm">{s.billNumber || "N/A"}</td><td className="px-4 py-2 text-sm">{formatShamsi(s.createdAt)}</td></tr>
                       ))}
                     </tbody>
                   </table>
@@ -820,7 +887,7 @@ const formatCurrency = (amount) => {
                     <thead className="bg-gray-100"><tr><th>ID</th><th>Amount</th><th>Purpose</th><th>By</th><th>Description</th><th>Date</th></tr></thead>
                     <tbody>
                       {stats.details.expenses.map(e => (
-                        <tr key={e.id} className="border-t"><td className="px-4 py-2 text-sm">{e.id}</td><td className="px-4 py-2 text-sm text-right">{e.amountFormatted}</td><td className="px-4 py-2 text-sm">{e.purpose || "-"}</td><td className="px-4 py-2 text-sm">{e.by || "Unknown"}</td><td className="px-4 py-2 text-sm">{e.description || "-"}</td><td className="px-4 py-2 text-sm">{moment(e.createdAt).format("YYYY-MM-DD HH:mm")}</td></tr>
+                        <tr key={e.id} className="border-t"><td className="px-4 py-2 text-sm">{e.id}</td><td className="px-4 py-2 text-sm text-right">{e.amountFormatted}</td><td className="px-4 py-2 text-sm">{e.purpose || "-"}</td><td className="px-4 py-2 text-sm">{e.by || "Unknown"}</td><td className="px-4 py-2 text-sm">{e.description || "-"}</td><td className="px-4 py-2 text-sm">{formatShamsi(e.createdAt, true)}</td></tr>
                       ))}
                     </tbody>
                   </table>
@@ -881,7 +948,7 @@ const formatCurrency = (amount) => {
                     <thead className="bg-gray-100"><tr><th>ID</th><th>Debtor</th><th>Purpose</th><th>Total</th><th>Paid</th><th>Remaining</th><th>Status</th><th>Created</th></tr></thead>
                     <tbody>
                       {stats.details.debts.map(d => (
-                        <tr key={d.id} className="border-t"><td className="px-4 py-2 text-sm">{d.id}</td><td className="px-4 py-2 text-sm">{d.debtor}</td><td className="px-4 py-2 text-sm">{d.purpose}</td><td className="px-4 py-2 text-sm text-right">{d.amountFormatted}</td><td className="px-4 py-2 text-sm text-right text-green-600">{d.paidFormatted}</td><td className="px-4 py-2 text-sm text-right text-orange-600">{d.remainingFormatted}</td><td className="px-4 py-2 text-sm text-center"><span className={`px-2 py-1 rounded-full text-xs ${d.isActive ? "bg-yellow-100 text-yellow-800" : "bg-green-100 text-green-800"}`}>{d.isActive ? "Active" : "Settled"}</span></td><td className="px-4 py-2 text-sm">{moment(d.createdAt).format("YYYY-MM-DD")}</td></tr>
+                        <tr key={d.id} className="border-t"><td className="px-4 py-2 text-sm">{d.id}</td><td className="px-4 py-2 text-sm">{d.debtor}</td><td className="px-4 py-2 text-sm">{d.purpose}</td><td className="px-4 py-2 text-sm text-right">{d.amountFormatted}</td><td className="px-4 py-2 text-sm text-right text-green-600">{d.paidFormatted}</td><td className="px-4 py-2 text-sm text-right text-orange-600">{d.remainingFormatted}</td><td className="px-4 py-2 text-sm text-center"><span className={`px-2 py-1 rounded-full text-xs ${d.isActive ? "bg-yellow-100 text-yellow-800" : "bg-green-100 text-green-800"}`}>{d.isActive ? "Active" : "Settled"}</span></td><td className="px-4 py-2 text-sm">{formatShamsi(d.createdAt)}</td></tr>
                       ))}
                     </tbody>
                   </table>
@@ -903,7 +970,7 @@ const formatCurrency = (amount) => {
                     <thead className="bg-gray-100"><tr><th>ID</th><th>Debtor</th><th>Debt Purpose</th><th>Amount</th><th>Payment Date</th><th>Department</th></tr></thead>
                     <tbody>
                       {stats.details.debtPayments.map(p => (
-                        <tr key={p.id} className="border-t"><td className="px-4 py-2 text-sm">{p.id}</td><td className="px-4 py-2 text-sm">{p.debtor}</td><td className="px-4 py-2 text-sm">{p.debtPurpose}</td><td className="px-4 py-2 text-sm text-right">{p.amountFormatted}</td><td className="px-4 py-2 text-sm">{moment(p.paymentDate).format("YYYY-MM-DD")}</td><td className="px-4 py-2 text-sm">{p.department}</td></tr>
+                        <tr key={p.id} className="border-t"><td className="px-4 py-2 text-sm">{p.id}</td><td className="px-4 py-2 text-sm">{p.debtor}</td><td className="px-4 py-2 text-sm">{p.debtPurpose}</td><td className="px-4 py-2 text-sm text-right">{p.amountFormatted}</td><td className="px-4 py-2 text-sm">{formatShamsi(p.paymentDate)}</td><td className="px-4 py-2 text-sm">{p.department}</td></tr>
                       ))}
                     </tbody>
                   </table>

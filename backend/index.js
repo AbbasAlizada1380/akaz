@@ -98,7 +98,7 @@ app.use("/nonstaff", nonstaffRouter);
 
 // Sync database and start server
 sequelize
-  .sync({ alter: true
+  .sync({ alter: false
    })
   .then(() => {
     app.listen(port, () => {

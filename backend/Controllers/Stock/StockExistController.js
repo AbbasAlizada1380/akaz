@@ -31,13 +31,18 @@ export const getAllStockExist = async (req, res) => {
     const page = parseInt(req.query.page) || 1;
     const limit = parseInt(req.query.limit) || 10;
     const offset = (page - 1) * limit;
+    const { departmentId } = req.query; // 👈 Get departmentId from query
+
+    const whereClause = {};
+    if (departmentId) whereClause.departmentId = departmentId;
 
     const { count, rows } = await StockExist.findAndCountAll({
+      where: whereClause, // 👈 Apply filter
       include: [
         {
           model: Department,
-          as: "stockExistDepartment", // Changed from "department" to "stockExistDepartment"
-          attributes: ["id", "name"],
+          as: "stockExistDepartment",
+          attributes: ["id", "name"], // 👈 Add more fields here
         },
       ],
       order: [["createdAt", "DESC"]],

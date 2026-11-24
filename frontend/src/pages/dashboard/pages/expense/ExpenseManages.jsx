@@ -23,7 +23,9 @@ const EXPENSE_CATEGORIES = [
   { en: "Salaries Tax", fa: "مالیه معاشات" },
   { en: "Rent Tax", fa: "مالیه کرایه" },
   { en: "Quarterly Tax", fa: "مالیه ربع وار" },
-  { en: "Net Revenue Tax", fa: "مالیه عواید خالص" }
+  { en: "Net Revenue Tax", fa: "مالیه عواید خالص" },
+  { en: "Differenc Of Currency", fa: "تفاوت ارز" },
+  { en: "Refund / Correction", fa: "برگشت / اصلاح" } // 👈 Added category for negative amounts
 ];
 
 const ExpenseManager = () => {
@@ -44,9 +46,6 @@ const ExpenseManager = () => {
     description: "",
   });
 
-  /* ======================
-     Fetch Departments
-  ====================== */
   const fetchDepartments = async () => {
     try {
       const res = await axios.get(`${BASE_URL}/department`);
@@ -58,9 +57,6 @@ const ExpenseManager = () => {
     }
   };
 
-  /* ======================
-     Fetch Expenses (with pagination)
-  ====================== */
   const fetchExpenses = async (page = 1) => {
     try {
       setLoading(true);
@@ -95,7 +91,7 @@ const ExpenseManager = () => {
 
     const payload = {
       ...form,
-      amount: parseFloat(form.amount),
+      amount: parseFloat(form.amount), // ✅ Accepts negative values
       departmentId: parseInt(form.departmentId),
     };
 
@@ -245,8 +241,8 @@ const ExpenseManager = () => {
                 <input
                   required
                   type="number"
-                  min="0"
                   step="0.01"
+                  // ✅ Removed `min="0"` to allow negative amounts
                   value={form.amount}
                   onChange={(e) =>
                     setForm({
@@ -254,8 +250,12 @@ const ExpenseManager = () => {
                       amount: e.target.value,
                     })
                   }
+                  placeholder="e.g. 500.00 or -500.00 for refunds"
                   className="w-full border border-gray-300 rounded-lg px-4 py-3 focus:ring-2 focus:ring-primary focus:border-primary"
                 />
+                <p className="text-xs text-gray-500 mt-1">
+                  Use a negative value (e.g. -500) for refunds or corrections.
+                </p>
               </div>
 
               <div>

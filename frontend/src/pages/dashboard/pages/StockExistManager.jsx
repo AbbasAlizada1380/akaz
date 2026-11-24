@@ -5,6 +5,7 @@ import { Package, Plus, Trash2, Pencil, Search, X, BarChart3 } from "lucide-reac
 import Pagination from "../pagination/Pagination.jsx";
 import { useSelector } from "react-redux";
 import SellsDateDownload from "./report/SellsDateDownloads.jsx";
+import StockReportDownload from "./report/StockReportDownload.jsx";
 
 const BASE_URL = import.meta.env.VITE_BASE_URL;
 if (!BASE_URL) {
@@ -320,6 +321,10 @@ const StockExistManager = () => {
           <div id="sales-report-panel" className="mt-6 mr-4 ml-6">
 
             <SellsDateDownload />
+          </div>
+                    <div id="sales-report-panel" className="mt-6 mr-4 ml-6">
+
+            <StockReportDownload />
           </div>
           {/* Stock list */}
           <div className="mt-8 p-6">
