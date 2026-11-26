@@ -50,7 +50,7 @@ const formatGregorian = (date) => {
     }
 };
 
-const FactorManager = ({ refreshKey }) => {
+const FactorManager = ({ refreshKey, onEditFactor, onNewFactor, editingFactorId }) => {
     // State
     const [factors, setFactors] = useState([]);
     const [loading, setLoading] = useState(true);
@@ -58,21 +58,7 @@ const FactorManager = ({ refreshKey }) => {
     const [sellers, setSellers] = useState([]);
     const [selectedFactor, setSelectedFactor] = useState(null);
     const [showModal, setShowModal] = useState(false);
-    const [showForm, setShowForm] = useState(false);
-    const [editingFactor, setEditingFactor] = useState(null);
     const [showPendingOnly, setShowPendingOnly] = useState(false);
-
-    // Form state
-    const [formData, setFormData] = useState({
-        factorNumber: '',
-        sellerId: '',
-        totalAmount: '',
-        paidAmount: '',
-        remainingAmount: '',
-        status: 'unpaid',
-        notes: '',
-        mode: 'stock',
-    });
 
     // Filter UI state (Date objects)
     const [filterSellerId, setFilterSellerId] = useState('');
@@ -220,52 +206,14 @@ const FactorManager = ({ refreshKey }) => {
         }
     };
 
-    // Open create form
+    // "+ New Factor" → go to the entry form at the top of the page
     const handleCreate = () => {
-        setEditingFactor(null);
-        setFormData({
-            factorNumber: `FACTOR-${Date.now()}`,
-            sellerId: '',
-            totalAmount: '',
-            paidAmount: '',
-            remainingAmount: '',
-            status: 'unpaid',
-            notes: '',
-            mode: 'stock',
-        });
-        setShowForm(true);
+        if (onNewFactor) onNewFactor();
     };
 
-    // Open edit form
+    // "Edit" → load the full factor (seller, items, payment) into the entry form
     const handleEdit = (factor) => {
-        setEditingFactor(factor);
-        setFormData({
-            factorNumber: factor.factorNumber,
-            sellerId: factor.sellerId,
-            totalAmount: factor.totalAmount,
-            paidAmount: factor.paidAmount,
-            remainingAmount: factor.remainingAmount,
-            status: factor.status,
-            notes: factor.notes || '',
-            mode: factor.mode || 'stock',
-        });
-        setShowForm(true);
-    };
-
-    // Submit create/update
-    const handleSubmit = async (e) => {
-        e.preventDefault();
-        try {
-            if (editingFactor) {
-                await axios.put(`${BASE_URL}/factor/${editingFactor.id}`, formData);
-            } else {
-                await axios.post(`${BASE_URL}/factor`, formData);
-            }
-            setShowForm(false);
-            fetchFactors();
-        } catch (err) {
-            alert('Save failed.');
-        }
+        if (onEditFactor) onEditFactor(factor.id);
     };
 
     // Handle page change
@@ -435,7 +383,7 @@ const FactorManager = ({ refreshKey }) => {
                                     </tr>
                                 ) : (
                                     factors.map((factor) => (
-                                        <tr key={factor.id} className="hover:bg-gray-50 transition">
+                                        <tr key={factor.id} className={`transition ${editingFactorId === factor.id ? 'bg-amber-50' : 'hover:bg-gray-50'}`}>
                                             <td className="px-6 py-4">
                                                 <span className={getModeBadge(factor.mode)}>
                                                     {factor.mode === 'stock' ? 'In Stock' : 'Pending'}
@@ -458,6 +406,12 @@ const FactorManager = ({ refreshKey }) => {
                                                 >
                                                     View
                                                 </button>
+                                                <button
+                                                    onClick={() => handleEdit(factor)}
+                                                    className="text-amber-600 hover:text-amber-800 text-sm font-medium"
+                                                >
+                                                    Edit
+                                                </button>
                                                 {factor.mode === 'pending' && (
                                                     <>
                                                         <button
@@ -476,12 +430,6 @@ const FactorManager = ({ refreshKey }) => {
                                                 )}
                                                 {factor.mode === 'stock' && (
                                                     <>
-                                                        <button
-                                                            onClick={() => handleEdit(factor)}
-                                                            className="text-green-600 hover:text-green-800 text-sm font-medium"
-                                                        >
-                                                            Edit
-                                                        </button>
                                                         <button
                                                             onClick={() => handleDelete(factor.id)}
                                                             className="text-red-600 hover:text-red-800 text-sm font-medium"
@@ -575,114 +523,6 @@ const FactorManager = ({ refreshKey }) => {
                     </div>
                 )}
 
-                {/* Create/Edit Form Modal */}
-                {showForm && (
-                    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-                        <div className="bg-white rounded-lg p-6 max-w-lg w-full max-h-[90vh] overflow-y-auto">
-                            <div className="flex justify-between items-center mb-4">
-                                <h2 className="text-xl font-bold">{editingFactor ? 'Edit Factor' : 'New Factor'}</h2>
-                                <button onClick={() => setShowForm(false)} className="text-gray-500 hover:text-gray-700">✕</button>
-                            </div>
-                            <form onSubmit={handleSubmit}>
-                                <div className="space-y-4">
-                                    <div>
-                                        <label className="block text-sm font-medium text-gray-700 mb-1">Factor Number *</label>
-                                        <input
-                                            type="text"
-                                            value={formData.factorNumber}
-                                            onChange={e => setFormData({ ...formData, factorNumber: e.target.value })}
-                                            required
-                                            className="w-full border rounded-md px-3 py-2 focus:ring-cyan-500 focus:border-cyan-500"
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="block text-sm font-medium text-gray-700 mb-1">Seller *</label>
-                                        <select
-                                            value={formData.sellerId}
-                                            onChange={e => setFormData({ ...formData, sellerId: e.target.value })}
-                                            required
-                                            className="w-full border rounded-md px-3 py-2 focus:ring-cyan-500 focus:border-cyan-500"
-                                        >
-                                            <option value="">Select Seller</option>
-                                            {sellers.map(s => (
-                                                <option key={s.id} value={s.id}>{s.fullname}</option>
-                                            ))}
-                                        </select>
-                                    </div>
-                                    <div>
-                                        <label className="block text-sm font-medium text-gray-700 mb-1">Mode</label>
-                                        <select
-                                            value={formData.mode}
-                                            onChange={e => setFormData({ ...formData, mode: e.target.value })}
-                                            className="w-full border rounded-md px-3 py-2 focus:ring-cyan-500 focus:border-cyan-500"
-                                        >
-                                            <option value="stock">Add to Stock</option>
-                                            <option value="pending">Pending</option>
-                                        </select>
-                                    </div>
-                                    <div>
-                                        <label className="block text-sm font-medium text-gray-700 mb-1">Total Amount</label>
-                                        <input
-                                            type="number"
-                                            step="0.01"
-                                            min="0"
-                                            value={formData.totalAmount}
-                                            onChange={e => setFormData({ ...formData, totalAmount: e.target.value })}
-                                            className="w-full border rounded-md px-3 py-2 focus:ring-cyan-500 focus:border-cyan-500"
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="block text-sm font-medium text-gray-700 mb-1">Paid Amount</label>
-                                        <input
-                                            type="number"
-                                            step="0.01"
-                                            min="0"
-                                            value={formData.paidAmount}
-                                            onChange={e => setFormData({ ...formData, paidAmount: e.target.value })}
-                                            className="w-full border rounded-md px-3 py-2 focus:ring-cyan-500 focus:border-cyan-500"
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="block text-sm font-medium text-gray-700 mb-1">Status</label>
-                                        <select
-                                            value={formData.status}
-                                            onChange={e => setFormData({ ...formData, status: e.target.value })}
-                                            className="w-full border rounded-md px-3 py-2 focus:ring-cyan-500 focus:border-cyan-500"
-                                        >
-                                            <option value="unpaid">Unpaid</option>
-                                            <option value="partial">Partial</option>
-                                            <option value="paid">Paid</option>
-                                        </select>
-                                    </div>
-                                    <div>
-                                        <label className="block text-sm font-medium text-gray-700 mb-1">Notes</label>
-                                        <textarea
-                                            value={formData.notes}
-                                            onChange={e => setFormData({ ...formData, notes: e.target.value })}
-                                            rows="3"
-                                            className="w-full border rounded-md px-3 py-2 focus:ring-cyan-500 focus:border-cyan-500"
-                                        ></textarea>
-                                    </div>
-                                </div>
-                                <div className="flex justify-end gap-2 mt-6">
-                                    <button
-                                        type="button"
-                                        onClick={() => setShowForm(false)}
-                                        className="px-4 py-2 border rounded-md hover:bg-gray-50 transition"
-                                    >
-                                        Cancel
-                                    </button>
-                                    <button
-                                        type="submit"
-                                        className="px-4 py-2 bg-cyan-600 text-white rounded-md hover:bg-cyan-700 transition"
-                                    >
-                                        {editingFactor ? 'Update' : 'Create'}
-                                    </button>
-                                </div>
-                            </form>
-                        </div>
-                    </div>
-                )}
             </div>
         </div>
     );

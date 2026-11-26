@@ -1,5 +1,5 @@
 // StockIncomePage.jsx
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import axios from "axios";
 import StockIncomeForm from "./StockIncomeForm.jsx";
 import StockIncomeTable from "./StockIncomeTable.jsx";
@@ -18,12 +18,33 @@ export default function StockIncomePage() {
     const [totalPages, setTotalPages] = useState(1);
     const [totalRecords, setTotalRecords] = useState(0);
     const limit = 20;
+    const [editingFactor, setEditingFactor] = useState(null);
+    const formRef = useRef(null);
+
+    const scrollToForm = () => {
+        formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+
+    // Load a factor (with its incomes) into the form for editing
+    const handleEditFactor = async (factorId) => {
+        try {
+            const res = await axios.get(`${BASE_URL}/factor/${factorId}`);
+            if (!res.data?.success || !res.data.factor) throw new Error(res.data?.message || "Factor not found");
+            setEditingFactor(res.data.factor);
+            scrollToForm();
+        } catch (err) {
+            console.error("Error loading factor:", err);
+            alert("Failed to load factor for editing: " + (err.response?.data?.message || err.message));
+        }
+    };
+
+    const handleCancelEdit = () => setEditingFactor(null);
 
     const fetchMasterData = async () => {
         try {
             const [sRes, eRes, dRes] = await Promise.all([
                 axios.get(`${BASE_URL}/seller/active`),
-                axios.get(`${BASE_URL}/stockExist`),
+                axios.get(`${BASE_URL}/stockExist`, { params: { page: 1, limit: 100000 } }), // load all products (endpoint is paginated)
                 axios.get(`${BASE_URL}/department`),
             ]);
             setSellers(sRes.data.data || []);
@@ -63,6 +84,7 @@ export default function StockIncomePage() {
     };
 
     const handleFormSuccess = () => {
+        setEditingFactor(null);
         setFactorRefreshKey((prev) => prev + 1);
         fetchIncomes(1);
         setCurrentPage(1);
@@ -83,12 +105,17 @@ export default function StockIncomePage() {
                 </div>
 
                 {/* Form Card */}
-                <div className="bg-white rounded-2xl shadow-xl overflow-hidden">
+                <div
+                    ref={formRef}
+                    className={`bg-white rounded-2xl shadow-xl overflow-hidden scroll-mt-4 ${editingFactor ? "ring-2 ring-amber-400" : ""}`}
+                >
                     <StockIncomeForm 
                         onSuccess={handleFormSuccess}
                         departments={departments}
                         sellers={sellers}
                         exists={exists}
+                        editingFactor={editingFactor}
+                        onCancelEdit={handleCancelEdit}
                     />
                 </div>
 
@@ -127,7 +154,12 @@ export default function StockIncomePage() {
                     />
                 ) : (
                     <div className="bg-white rounded-2xl shadow-xl p-6">
-                        <FactorManager refreshKey={factorRefreshKey} />
+                        <FactorManager
+                            refreshKey={factorRefreshKey}
+                            onEditFactor={handleEditFactor}
+                            onNewFactor={() => { setEditingFactor(null); scrollToForm(); }}
+                            editingFactorId={editingFactor?.id}
+                        />
                     </div>
                 )}
             </div>

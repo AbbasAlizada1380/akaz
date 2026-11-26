@@ -9,6 +9,7 @@ import {
   approvePendingFactor,      // <-- NEW
   rejectPendingFactor,       // <-- NEW
   getPendingFactors,         // <-- NEW
+  updateBatchStockIncome,    // edit a whole incoming factor
 } from "../../Controllers/Stock/StockIncomeController.js";
 
 const StockIncomeRoute = express.Router();
@@ -44,6 +45,9 @@ StockIncomeRoute.get("/pending/factors", getPendingFactors);
 
 // Approve a pending factor (add to stock)
 StockIncomeRoute.post("/factor/:factorId/approve", approvePendingFactor);
+
+// Edit a whole incoming factor (seller, items, payment, notes)
+StockIncomeRoute.put("/factor/:factorId", updateBatchStockIncome);
 
 // Reject a pending factor (delete records)
 StockIncomeRoute.post("/factor/:factorId/reject", rejectPendingFactor);

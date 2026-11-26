@@ -9,6 +9,7 @@ import Receive from "../../Models/Finance/Receive.js";
 import Return_Pay from "../../Models/Finance/Return_Pay.js";
 import { Benefit } from "../../Models/index.js";
 import { Department } from "../../Models/index.js";
+import { Quotation } from "../../Models/index.js";
 
 // Helper to generate a unique bill number
 const generateBillNumber = async () => {
@@ -31,12 +32,32 @@ export const createSell = async (req, res) => {
       billDiscountPercent,
       billDiscountAmount,
       departmentReceipts, // object { deptId: amount }
+      quotationId, // optional: converting an accepted quotation into this invoice
     } = req.body;
 
     // --- Validation ---
     if (!items || !Array.isArray(items) || items.length === 0) {
       await transaction.rollback();
       return res.status(400).json({ message: "At least one item is required" });
+    }
+
+    // --- Quotation being converted (must still be open) ---
+    let quotation = null;
+    if (quotationId) {
+      quotation = await Quotation.findByPk(quotationId, {
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      if (!quotation) {
+        await transaction.rollback();
+        return res.status(404).json({ message: "Quotation not found" });
+      }
+      if (quotation.status === "converted") {
+        await transaction.rollback();
+        return res.status(400).json({
+          message: `Quotation ${quotation.quoteNumber} was already converted to an invoice`,
+        });
+      }
     }
 
     // --- Customer handling ---
@@ -433,11 +454,34 @@ export const createSell = async (req, res) => {
       transaction,
     });
 
+    // --- Mark quotation as converted ---
+    if (quotation) {
+      await quotation.update(
+        {
+          status: "converted",
+          billId: bill.id,
+          convertedAt: new Date(),
+          customerId: finalCustomerId,
+        },
+        { transaction }
+      );
+      const prefix = `Converted from quotation ${quotation.quoteNumber}`;
+      await bill.update(
+        { notes: bill.notes ? `${prefix} — ${bill.notes}` : prefix },
+        { transaction }
+      );
+    }
+
     await transaction.commit();
 
     // --- Response ---
     res.status(201).json({
-      message: "Sale recorded successfully",
+      message: quotation
+        ? `Quotation ${quotation.quoteNumber} converted to invoice ${bill.billNumber}`
+        : "Sale recorded successfully",
+      quotation: quotation
+        ? { id: quotation.id, quoteNumber: quotation.quoteNumber, status: "converted" }
+        : null,
       bill: {
         id: bill.id,
         billNumber: bill.billNumber,

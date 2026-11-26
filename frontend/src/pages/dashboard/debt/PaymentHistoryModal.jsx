@@ -165,7 +165,7 @@ const PaymentHistoryModal = ({ debt, onClose, onPaymentSuccess }) => {
                             </td>
                             <td
                               className={`px-4 py-2 text-sm text-right font-semibold ${
-                                remainingAfter > 0
+                                remainingAfter !== 0
                                   ? "text-red-600"
                                   : "text-green-600"
                               }`}

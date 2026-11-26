@@ -36,6 +36,12 @@ export const createDebt = async (req, res) => {
       if (!nonStaff) return res.status(404).json({ error: 'Non‑staff not found' });
     }
 
+    // Amount may be positive or negative, but not zero / invalid
+    const numericAmount = parseFloat(amount);
+    if (amount === undefined || amount === null || amount === '' || isNaN(numericAmount) || numericAmount === 0) {
+      return res.status(400).json({ error: 'Amount is required and must be a non-zero number (negative allowed)' });
+    }
+
     // Validate department
     const department = await Department.findByPk(departmentId);
     if (!department) return res.status(404).json({ error: 'Department not found' });
@@ -45,8 +51,8 @@ export const createDebt = async (req, res) => {
       staffId: staffId || null,
       nonStaffId: nonStaffId || null,
       purpose,
-      amount,
-      remainingAmount: amount,   // <-- new field initialised to full amount
+      amount: numericAmount,
+      remainingAmount: numericAmount,   // starts at the full (signed) amount
       departmentId,
       isActive: true,
       description: description || null,
@@ -163,14 +169,27 @@ export const updateDebt = async (req, res) => {
     if (!debt) return res.status(404).json({ error: 'Debt not found' });
 
     // Handle amount change: adjust remainingAmount by the difference
-    if (amount !== undefined && amount !== debt.amount) {
-      const diff = amount - debt.amount;
-      const newRemaining = debt.remainingAmount + diff;
-      if (newRemaining < 0) {
-        return res.status(400).json({ error: 'Cannot reduce amount below already paid amount' });
+    // Works for positive and negative debts: paid = amount - remaining (signed)
+    if (amount !== undefined && amount !== null && amount !== '') {
+      const newAmount = parseFloat(amount);
+      if (isNaN(newAmount) || newAmount === 0) {
+        return res.status(400).json({ error: 'Amount must be a non-zero number (negative allowed)' });
       }
-      debt.amount = amount;
-      debt.remainingAmount = newRemaining;
+      const oldAmount = parseFloat(debt.amount) || 0;
+      const oldRemaining = parseFloat(debt.remainingAmount) || 0;
+      if (newAmount !== oldAmount) {
+        const paid = oldAmount - oldRemaining;
+        if (paid !== 0 && Math.sign(paid) !== Math.sign(newAmount)) {
+          return res.status(400).json({ error: `Cannot change the debt's sign after payments were made (already paid ${paid})` });
+        }
+        const newRemaining = newAmount - paid;
+        if (newRemaining !== 0 && Math.sign(newRemaining) !== Math.sign(newAmount)) {
+          return res.status(400).json({ error: `Amount cannot be smaller than what is already paid (${paid})` });
+        }
+        debt.amount = newAmount;
+        debt.remainingAmount = newRemaining;
+        debt.isActive = newRemaining !== 0;
+      }
     }
 
     // If changing receiver type, validate the new reference

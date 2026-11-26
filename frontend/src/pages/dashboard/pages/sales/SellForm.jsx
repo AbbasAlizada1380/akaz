@@ -1,5 +1,15 @@
 // SellForm.jsx
 import React, { useState, useEffect, useRef, useMemo } from "react";
+import moment from "moment-jalaali";
+import DatePickerRaw from "react-multi-date-picker";
+import persianRaw from "react-date-object/calendars/persian";
+import persian_faRaw from "react-date-object/locales/persian_fa";
+
+/* Vite CJS/ESM interop (same as other pages) */
+const unwrap = (mod) => (mod && mod.default ? mod.default : mod);
+const DatePicker = unwrap(DatePickerRaw);
+const persian = unwrap(persianRaw);
+const persian_fa = unwrap(persian_faRaw);
 
 const SellForm = ({
     // Customer section
@@ -42,6 +52,13 @@ const SellForm = ({
 
     // Pre-filled department payments (for edit mode)
     initialDeptPayments = null,
+
+    // Quotation mode
+    isQuotationMode = false,
+    isQuotationEdit = false,
+    isConvertingQuotation = false,
+    validUntil = "",
+    setValidUntil = () => {},
 }) => {
     const [globalDiscountPercent, setGlobalDiscountPercent] = useState("");
     const [globalDiscountAmount, setGlobalDiscountAmount] = useState("");
@@ -528,8 +545,8 @@ const SellForm = ({
                                                 }`}
                                             />
                                             {isQtyExceeded && (
-                                                <span className="text-red-500 text-xs block mt-1">
-                                                    Exceeds stock ({stockAmount})
+                                                <span className={`${isQuotationMode ? "text-amber-600" : "text-red-500"} text-xs block mt-1`}>
+                                                    {isQuotationMode ? `Only ${stockAmount} in stock now` : `Exceeds stock (${stockAmount})`}
                                                 </span>
                                             )}
                                         </td>
@@ -674,9 +691,52 @@ const SellForm = ({
                 </div>
 
                 <h2 className="text-lg font-medium text-gray-900 mb-4">
-                    Payment & Notes
+                    {isQuotationMode ? "Quotation Details" : "Payment & Notes"}
                 </h2>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    {isQuotationMode ? (
+                    <div className="space-y-4">
+                        <div className="rounded-lg bg-amber-50 border border-amber-200 p-4 text-sm text-amber-800">
+                            This is a <strong>quotation</strong> (price offer). No payment is taken and stock,
+                            customer accounts and benefits are <strong>not</strong> changed. When the customer
+                            accepts, use <strong>Convert to Invoice</strong> in the Quotations list.
+                        </div>
+                        <div>
+                            <label className="block text-sm font-medium text-gray-700 mb-1">
+                                Valid until (optional)
+                            </label>
+                            <div className="flex items-center gap-2">
+                                <DatePicker
+                                    value={validUntil ? new Date(`${validUntil}T00:00:00`) : null}
+                                    onChange={(d) => {
+                                        const js = d?.toDate ? d.toDate() : d;
+                                        setValidUntil(js ? moment(js).format("YYYY-MM-DD") : "");
+                                    }}
+                                    calendar={persian}
+                                    locale={persian_fa}
+                                    calendarPosition="bottom-right"
+                                    format="YYYY/MM/DD"
+                                    editable={false}
+                                    inputClass="block w-64 rounded-md border border-gray-300 px-3 py-2 bg-white cursor-pointer sm:text-sm"
+                                    placeholder="Select date"
+                                />
+                                {validUntil && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setValidUntil("")}
+                                        className="text-xs text-gray-500 hover:text-gray-700"
+                                    >
+                                        Clear
+                                    </button>
+                                )}
+                            </div>
+                        </div>
+                        <div>
+                            <span className="text-sm font-medium text-gray-700">Quoted total: </span>
+                            <span className="text-lg font-bold text-amber-600">{overallTotal}</span>
+                        </div>
+                    </div>
+                    ) : (
                     <div className="space-y-4">
                         <div>
                             <label className="block text-sm font-medium text-gray-700 mb-2">
@@ -828,6 +888,7 @@ const SellForm = ({
                             </div>
                         )}
                     </div>
+                    )}
 
                     <div>
                         <label className="block text-sm font-medium text-gray-700 mb-1">
@@ -871,12 +932,26 @@ const SellForm = ({
                     <button
                         type="submit"
                         disabled={submitting}
-                        className="inline-flex items-center px-6 py-2 border border-transparent text-base font-medium rounded-md shadow-sm text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50"
+                        className={`inline-flex items-center px-6 py-2 border border-transparent text-base font-medium rounded-md shadow-sm text-white disabled:opacity-50 ${
+                            isQuotationMode
+                                ? "bg-amber-500 hover:bg-amber-600"
+                                : isConvertingQuotation
+                                ? "bg-green-600 hover:bg-green-700"
+                                : "bg-blue-600 hover:bg-blue-700"
+                        }`}
                     >
                         {submitting
-                            ? isEditMode
+                            ? isQuotationMode
+                                ? "Saving..."
+                                : isEditMode
                                 ? "Updating..."
                                 : "Recording..."
+                            : isQuotationMode
+                            ? isQuotationEdit
+                                ? `Update Quotation (${items.length} product(s))`
+                                : `Save Quotation (${items.length} product(s))`
+                            : isConvertingQuotation
+                            ? `Convert to Invoice & Record Sale (${items.length} product(s))`
                             : isEditMode
                             ? `Update Bill (${items.length} product(s))`
                             : `Record Sale (${items.length} product(s))`}

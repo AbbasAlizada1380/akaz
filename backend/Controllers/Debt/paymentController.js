@@ -5,33 +5,42 @@ import { Op } from "sequelize";
 export const createPayment = async (req, res) => {
   try {
     const { debtId, amount, description, paymentDate } = req.body;
-    if (!debtId || !amount || amount <= 0) {
-      return res.status(400).json({ error: "Debt ID and positive amount are required" });
+    const entered = parseFloat(amount);
+    if (!debtId || isNaN(entered) || entered === 0) {
+      return res.status(400).json({ error: "Debt ID and a non-zero amount are required" });
     }
 
     // Fetch debt including remainingAmount and departmentId
     const debt = await Debt.findByPk(debtId);
     if (!debt) return res.status(404).json({ error: "Debt not found" });
 
-    // Prevent overpayment
-    if (amount > debt.remainingAmount) {
-      return res.status(400).json({ error: `Payment amount (${amount}) exceeds remaining debt (${debt.remainingAmount})` });
+    const remaining = parseFloat(debt.remainingAmount) || 0;
+    if (remaining === 0) {
+      return res.status(400).json({ error: "This debt is already fully settled" });
+    }
+
+    // Payment always moves the remaining balance toward zero.
+    // For a negative debt the payment is stored as negative; the user may enter either sign.
+    const signedAmount = Math.sign(remaining) * Math.abs(entered);
+
+    // Prevent overpayment (sign-aware)
+    if (Math.abs(signedAmount) > Math.abs(remaining) + 1e-9) {
+      return res.status(400).json({ error: `Payment amount (${Math.abs(signedAmount)}) exceeds remaining debt (${Math.abs(remaining)})` });
     }
 
     // Create payment record – include departmentId from the debt
     const payment = await Payment.create({
       debtId,
-      amount,
+      amount: signedAmount,
       description: description || null,
       paymentDate: paymentDate || new Date().toISOString().slice(0, 10),
       departmentId: debt.departmentId,   // denormalize department
     });
 
-    // Deduct amount from remaining debt
-    const newRemaining = debt.remainingAmount - amount;
+    const newRemaining = Math.round((remaining - signedAmount) * 100) / 100;
     await debt.update({
       remainingAmount: newRemaining,
-      isActive: newRemaining > 0,
+      isActive: newRemaining !== 0,
     });
 
     res.status(201).json({ success: true, data: payment });
@@ -62,7 +71,7 @@ export const getPayments = async (req, res) => {
       ],
       offset,
       limit: parseInt(limit),
-      order: [["paymentDate", "DESC"]],
+      order: [["createdAt", "DESC"]],
     });
     res.status(200).json({
       success: true,
@@ -101,24 +110,28 @@ export const updatePayment = async (req, res) => {
     const payment = await Payment.findByPk(id);
     if (!payment) return res.status(404).json({ error: "Payment not found" });
 
-    // Optionally, if amount changes, we must re‑evaluate the debt's remaining amount
-    let oldAmount = payment.amount;
-    if (amount !== undefined && amount !== oldAmount) {
+    // If amount changes, re-evaluate the debt's remaining amount (sign-aware)
+    let finalAmount;
+    if (amount !== undefined && amount !== null && amount !== "") {
       const debt = await Debt.findByPk(payment.debtId);
       if (!debt) return res.status(404).json({ error: "Associated debt not found" });
-      const amountDifference = amount - oldAmount;
-      // Check overpayment
-      if (debt.remainingAmount - amountDifference < 0) {
+      const debtSign = Math.sign(parseFloat(debt.amount)) || 1;
+      const entered = parseFloat(amount);
+      if (isNaN(entered) || entered === 0) {
+        return res.status(400).json({ error: "Amount must be a non-zero number" });
+      }
+      finalAmount = debtSign * Math.abs(entered);
+      const oldAmount = parseFloat(payment.amount) || 0;
+      const remaining = parseFloat(debt.remainingAmount) || 0;
+      const newRemaining = Math.round((remaining - (finalAmount - oldAmount)) * 100) / 100;
+      // Check overpayment: remaining must stay on the debt's side of zero
+      if (newRemaining !== 0 && Math.sign(newRemaining) !== debtSign) {
         return res.status(400).json({ error: "Updated amount would cause overpayment" });
       }
-      // Update debt remainingAmount
-      await debt.update({
-        remainingAmount: debt.remainingAmount - amountDifference,
-        isActive: (debt.remainingAmount - amountDifference) > 0,
-      });
+      await debt.update({ remainingAmount: newRemaining, isActive: newRemaining !== 0 });
     }
 
-    if (amount !== undefined) payment.amount = amount;
+    if (finalAmount !== undefined) payment.amount = finalAmount;
     if (description !== undefined) payment.description = description;
     if (paymentDate !== undefined) payment.paymentDate = paymentDate;
     await payment.save();
@@ -137,17 +150,17 @@ export const deletePayment = async (req, res) => {
     const payment = await Payment.findByPk(id);
     if (!payment) return res.status(404).json({ error: "Payment not found" });
     const debtId = payment.debtId;
-    const amount = payment.amount;
+    const amount = parseFloat(payment.amount) || 0;
 
     await payment.destroy();
 
-    // Add back the amount to the debt's remaining amount
+    // Add back the (signed) amount to the debt's remaining amount
     const debt = await Debt.findByPk(debtId);
     if (debt) {
-      const newRemaining = debt.remainingAmount + amount;
+      const newRemaining = Math.round(((parseFloat(debt.remainingAmount) || 0) + amount) * 100) / 100;
       await debt.update({
         remainingAmount: newRemaining,
-        isActive: newRemaining > 0,
+        isActive: newRemaining !== 0,
       });
     }
 
@@ -232,7 +245,7 @@ export const getPaymentsByDateRange = async (req, res) => {
       ],
       offset,
       limit: parseInt(limit),
-      order: [["paymentDate", "DESC"]],
+      order: [["createdAt", "DESC"]],
     });
 
     res.status(200).json({

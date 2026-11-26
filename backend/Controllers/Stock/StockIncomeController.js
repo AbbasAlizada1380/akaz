@@ -1000,3 +1000,405 @@ export const getPendingFactors = async (req, res) => {
     });
   }
 };
+
+/* =====================================================================
+   EDIT AN INCOMING FACTOR (full edit of seller, items, payment, notes)
+   PUT /stockIncome/factor/:factorId
+
+   Body (same shape as createBatchStockIncome):
+   {
+     seller: { id } | { name },
+     items: [{
+       id?,                 // existing StockIncome id → updated; omitted → new row
+       exist: { id } | { name, department },
+       code_number, type, amount, net_unite_price, sell_price, expense
+     }],
+     paidAmount, notes, departmentId
+   }
+
+   - Incomes removed from the list are deleted.
+   - For factors already in stock (mode "stock") inventory is adjusted by
+     the DIFFERENCE between old and new rows, so sales already made are
+     respected and stock can never go negative.
+   - Pending factors only update their records (stock untouched until approval).
+   - The factor's initial Pay record is adjusted to the new paid amount.
+   - SellerAccount and Department links are kept in sync.
+===================================================================== */
+class EditFactorError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const toArray = (v) => {
+  if (Array.isArray(v)) return v;
+  if (typeof v === "string") {
+    try { const p = JSON.parse(v); return Array.isArray(p) ? p : []; } catch { return []; }
+  }
+  return [];
+};
+
+const parseDeptId = (exist) => {
+  if (exist.department) {
+    if (typeof exist.department === "object" && exist.department.id) return parseInt(exist.department.id);
+    if (!isNaN(parseInt(exist.department))) return parseInt(exist.department);
+  }
+  if (exist.departmentId) return parseInt(exist.departmentId);
+  return null;
+};
+
+// Same resolution rules as createBatchStockIncome
+async function resolveExistForItem(exist, trimmedCode, sellPrice, transaction) {
+  if (exist.id) {
+    const found = await StockExist.findByPk(parseInt(exist.id), { transaction });
+    if (!found) throw new EditFactorError(404, `StockExist with id ${exist.id} not found`);
+    if (trimmedCode && !found.code_number) {
+      const clash = await StockExist.findOne({ where: { code_number: trimmedCode }, transaction });
+      if (!clash) await found.update({ code_number: trimmedCode }, { transaction });
+    }
+    return found;
+  }
+
+  const lookup = trimmedCode ? { code_number: trimmedCode } : (exist.name ? { name: exist.name } : null);
+  if (!lookup) throw new EditFactorError(400, "Invalid exist reference in item");
+
+  const found = await StockExist.findOne({ where: lookup, transaction });
+  if (found) return found;
+
+  const deptId = parseDeptId(exist);
+  if (!deptId) {
+    throw new EditFactorError(400, `Department ID is required for new product: ${exist.name}${trimmedCode ? ` (code ${trimmedCode})` : ""}`);
+  }
+  const dept = await Department.findByPk(deptId, { transaction });
+  if (!dept) throw new EditFactorError(404, `Department with id ${deptId} not found`);
+
+  return StockExist.create({
+    code_number: trimmedCode || null,
+    name: exist.name,
+    departmentId: deptId,
+    sell_price: sellPrice,
+  }, { transaction });
+}
+
+async function removeFactorFromSellerAccount(sellerId, factorId, transaction) {
+  const acc = await SellerAccount.findOne({ where: { sellerId: Number(sellerId) }, transaction });
+  if (!acc) return;
+  const fid = Number(factorId);
+  await acc.update({
+    paid: toArray(acc.paid).map(Number).filter((x) => x !== fid),
+    unpaid: toArray(acc.unpaid).map(Number).filter((x) => x !== fid),
+    total: toArray(acc.total).map(Number).filter((x) => x !== fid),
+  }, { transaction });
+}
+
+export const updateBatchStockIncome = async (req, res) => {
+  const transaction = await sequelize.transaction();
+  try {
+    const { factorId } = req.params;
+    const {
+      seller,
+      items,
+      paidAmount: userPaidAmount,
+      notes,
+      departmentId: rawDepartmentId,
+    } = req.body;
+
+    if (!seller || !Array.isArray(items) || items.length === 0) {
+      throw new EditFactorError(400, "Invalid payload. Need seller and items array.");
+    }
+
+    const factor = await Factor.findByPk(factorId, { transaction, lock: transaction.LOCK.UPDATE });
+    if (!factor) throw new EditFactorError(404, "Factor not found");
+
+    const isStockMode = factor.mode === "stock";
+    const oldSellerId = Number(factor.sellerId);
+    const oldDepartmentId = factor.dep_Number ? Number(factor.dep_Number) : null;
+    const newDepartmentId = rawDepartmentId ? Number(rawDepartmentId) : oldDepartmentId;
+
+    // ---------- 1. Seller ----------
+    let sellerId;
+    if (seller.id) {
+      const s = await Seller.findByPk(parseInt(seller.id), { transaction });
+      if (!s) throw new EditFactorError(404, `Seller with id ${seller.id} not found`);
+      sellerId = s.id;
+    } else if (seller.name && String(seller.name).trim()) {
+      const s = await Seller.create({ fullname: String(seller.name).trim() }, { transaction });
+      sellerId = s.id;
+    } else {
+      throw new EditFactorError(400, "Seller must provide either id or name");
+    }
+
+    // ---------- 2. Existing incomes of this factor ----------
+    const oldIncomes = await StockIncome.findAll({ where: { FactorId: factor.id }, transaction });
+    // also include any ids listed in factor.incomes that may not have FactorId set
+    const listedIds = toArray(factor.incomes).map(Number).filter(Boolean);
+    const missing = listedIds.filter((id) => !oldIncomes.some((i) => i.id === id));
+    if (missing.length) {
+      const extra = await StockIncome.findAll({ where: { id: missing }, transaction });
+      oldIncomes.push(...extra);
+    }
+    const oldById = new Map(oldIncomes.map((i) => [i.id, i]));
+
+    // ---------- 3. Validate + normalise new items ----------
+    const prepared = [];
+    for (const [idx, item] of items.entries()) {
+      const row = idx + 1;
+      const { id, exist, type, amount, sell_price, net_unite_price, expense = 0, code_number = null } = item;
+
+      if (id && !oldById.has(Number(id))) {
+        throw new EditFactorError(400, `Row ${row}: income #${id} does not belong to this factor`);
+      }
+      if (!exist || (!exist.id && !exist.name)) throw new EditFactorError(400, `Row ${row}: product is required`);
+      if (!type || !amount || parseFloat(amount) <= 0) throw new EditFactorError(400, `Row ${row}: type and a positive amount are required`);
+      if (net_unite_price === undefined || net_unite_price === null || net_unite_price === "") throw new EditFactorError(400, `Row ${row}: net unit price is required`);
+      if (sell_price === undefined || sell_price === null || sell_price === "") throw new EditFactorError(400, `Row ${row}: sell price is required`);
+
+      const parsedAmount = parseFloat(amount);
+      const parsedNet = parseFloat(net_unite_price);
+      const parsedExpense = parseFloat(expense) || 0;
+      const parsedSell = parseFloat(sell_price);
+      const trimmedCode = code_number ? String(code_number).trim() || null : null;
+      const unitPrice = parsedExpense / parsedAmount + parsedNet;
+
+      const existRecord = await resolveExistForItem(exist, trimmedCode, parsedSell, transaction);
+
+      prepared.push({
+        id: id ? Number(id) : null,
+        existId: existRecord.id,
+        departmentId: existRecord.departmentId,
+        code_number: trimmedCode,
+        type,
+        amount: parsedAmount,
+        net_unite_price: parsedNet,
+        expense: parsedExpense,
+        sell_price: parsedSell,
+        unit_price: unitPrice,
+        total: parsedAmount * unitPrice,
+      });
+    }
+
+    const keptIds = new Set(prepared.filter((p) => p.id).map((p) => p.id));
+
+    // ---------- 4. Adjust stock by difference (stock-mode factors only) ----------
+    if (isStockMode) {
+      const agg = new Map(); // existId -> { oldAmt, oldVal, oldSell, newAmt, newVal, newSell }
+      const slot = (eid) => {
+        if (!agg.has(eid)) agg.set(eid, { oldAmt: 0, oldVal: 0, oldSell: null, newAmt: 0, newVal: 0, newSell: null });
+        return agg.get(eid);
+      };
+      for (const inc of oldIncomes) {
+        if (!inc.existId) continue;
+        const s = slot(Number(inc.existId));
+        s.oldAmt += Number(inc.amount) || 0;
+        s.oldVal += (Number(inc.amount) || 0) * (Number(inc.unit_price) || 0);
+        s.oldSell = Number(inc.sell_price);
+      }
+      for (const p of prepared) {
+        const s = slot(Number(p.existId));
+        s.newAmt += p.amount;
+        s.newVal += p.amount * p.unit_price;
+        s.newSell = p.sell_price;
+      }
+
+      for (const [existId, s] of agg) {
+        const se = await StockExist.findByPk(existId, { transaction, lock: transaction.LOCK.UPDATE });
+        if (!se) continue;
+        const curAmt = Number(se.amount) || 0;
+        const curUnit = Number(se.unit_price) || 0;
+        const newAmt = curAmt - s.oldAmt + s.newAmt;
+
+        if (newAmt < 0) {
+          throw new EditFactorError(
+            400,
+            `Cannot reduce "${se.name || se.code_number || existId}": only ${curAmt} left in stock ` +
+            `(the rest is already sold), but this edit removes ${s.oldAmt - s.newAmt}.`
+          );
+        }
+
+        const patch = { amount: newAmt };
+        if (s.newSell !== null && s.newSell !== s.oldSell) patch.sell_price = s.newSell;
+        await se.update(patch, { transaction });
+      }
+    }
+
+    // ---------- 5. Delete removed incomes, update kept ones, create new ones ----------
+    for (const inc of oldIncomes) {
+      if (!keptIds.has(inc.id)) await inc.destroy({ transaction });
+    }
+
+    const finalIncomeIds = [];
+    const existIds = [];
+    let totalAmount = 0;
+
+    for (const p of prepared) {
+      const data = {
+        code_number: p.code_number,
+        sellerId,
+        existId: p.existId,
+        departmentId: p.departmentId,
+        type: p.type,
+        amount: p.amount,
+        unit_price: p.unit_price,
+        net_unite_price: p.net_unite_price,
+        expense: p.expense,
+        sell_price: p.sell_price,
+        total: p.total,
+        FactorId: factor.id,
+      };
+      let income;
+      if (p.id) {
+        income = oldById.get(p.id);
+        await income.update(data, { transaction });
+      } else {
+        income = await StockIncome.create({ ...data, remaind: p.total }, { transaction });
+      }
+      finalIncomeIds.push(income.id);
+      if (!existIds.includes(p.existId)) existIds.push(p.existId);
+      totalAmount += p.total;
+    }
+
+    // ---------- 5b. Re-compute average cost of affected products ----------
+    // (from all non-pending income rows of each product, like on create)
+    if (isStockMode) {
+      const affected = new Set([
+        ...oldIncomes.map((i) => Number(i.existId)).filter(Boolean),
+        ...prepared.map((p) => Number(p.existId)),
+      ]);
+      const pendingIds = (await Factor.findAll({ where: { mode: "pending" }, attributes: ["id"], transaction }))
+        .map((f) => f.id);
+      for (const existId of affected) {
+        const where = { existId };
+        if (pendingIds.length) {
+          where[Op.or] = [{ FactorId: null }, { FactorId: { [Op.notIn]: pendingIds } }];
+        }
+        const [agg] = await StockIncome.findAll({
+          where,
+          attributes: [
+            [sequelize.fn("SUM", sequelize.col("amount")), "qty"],
+            [sequelize.fn("SUM", sequelize.literal("amount * unit_price")), "val"],
+          ],
+          raw: true,
+          transaction,
+        });
+        const qty = parseFloat(agg?.qty) || 0;
+        const val = parseFloat(agg?.val) || 0;
+        if (qty > 0) {
+          await StockExist.update({ unit_price: val / qty }, { where: { id: existId }, transaction });
+        }
+      }
+    }
+
+    // ---------- 6. Payment ----------
+    const oldPaid = parseFloat(factor.paidAmount) || 0;
+    const newPaid = (userPaidAmount !== undefined && userPaidAmount !== "" && !isNaN(parseFloat(userPaidAmount)))
+      ? parseFloat(userPaidAmount)
+      : oldPaid;
+    if (newPaid < 0) throw new EditFactorError(400, "Paid amount cannot be negative");
+
+    let initialPay = await Pay.findOne({
+      where: { description: { [Op.like]: `Payment for factor ${factor.id} (%` } },
+      transaction,
+    });
+    const initialPayAmount = initialPay ? parseFloat(initialPay.amount) || 0 : 0;
+    const laterPayments = Math.max(oldPaid - initialPayAmount, 0); // paid later via Pay page
+    const newInitialPay = newPaid - laterPayments;
+    if (newInitialPay < 0) {
+      throw new EditFactorError(
+        400,
+        `Paid amount cannot be lower than ${laterPayments.toFixed(2)} (payments already recorded separately for this factor).`
+      );
+    }
+
+    let removedPayId = null;
+    if (initialPay) {
+      if (newInitialPay === 0) {
+        removedPayId = initialPay.id;
+        await initialPay.destroy({ transaction });
+        initialPay = null;
+      } else {
+        await initialPay.update({
+          amount: newInitialPay,
+          seller: sellerId,
+          departmentId: newDepartmentId || null,
+          description: `Payment for factor ${factor.id} (batch number of ${finalIncomeIds})`,
+        }, { transaction });
+      }
+    } else if (newInitialPay > 0) {
+      initialPay = await Pay.create({
+        seller: sellerId,
+        departmentId: newDepartmentId || null,
+        amount: newInitialPay,
+        description: `Payment for factor ${factor.id} (batch number of ${finalIncomeIds})`,
+      }, { transaction });
+    }
+
+    const remainingAmount = totalAmount - newPaid;
+    const status = Math.abs(remainingAmount) < 0.005 ? "paid" : (newPaid > 0 ? "partial" : "unpaid");
+
+    // ---------- 7. Factor ----------
+    await factor.update({
+      sellerId,
+      totalAmount,
+      paidAmount: newPaid,
+      remainingAmount,
+      status,
+      notes: notes !== undefined ? (notes || null) : factor.notes,
+      incomes: finalIncomeIds,
+      dep_Number: newDepartmentId || null,
+    }, { transaction });
+
+    // ---------- 8. Seller account ----------
+    if (oldSellerId !== Number(sellerId)) {
+      await removeFactorFromSellerAccount(oldSellerId, factor.id, transaction);
+    }
+    await updateSellerAccountWithFactor(sellerId, factor.id, status, transaction);
+
+    // ---------- 9. Department links ----------
+    const payId = initialPay ? initialPay.id : null;
+    if (oldDepartmentId && oldDepartmentId !== newDepartmentId) {
+      const oldDept = await Department.findByPk(oldDepartmentId, { transaction });
+      if (oldDept) {
+        await oldDept.update({
+          Factors: toArray(oldDept.Factors).filter((x) => Number(x) !== Number(factor.id)),
+          pays: toArray(oldDept.pays).filter((x) => Number(x) !== Number(payId) && Number(x) !== Number(removedPayId)),
+        }, { transaction });
+      }
+    }
+    if (newDepartmentId) {
+      const dept = await Department.findByPk(newDepartmentId, { transaction });
+      if (dept) {
+        const factorsArr = toArray(dept.Factors);
+        let paysArr = toArray(dept.pays);
+        const existArr = toArray(dept.exist);
+        if (!factorsArr.map(Number).includes(Number(factor.id))) factorsArr.push(factor.id);
+        if (removedPayId) paysArr = paysArr.filter((x) => Number(x) !== Number(removedPayId));
+        if (payId && !paysArr.map(Number).includes(Number(payId))) paysArr.push(payId);
+        for (const eid of existIds) if (!existArr.map(Number).includes(Number(eid))) existArr.push(eid);
+        await dept.update({ Factors: factorsArr, pays: paysArr, exist: existArr }, { transaction });
+      }
+    }
+
+    await transaction.commit();
+
+    res.json({
+      success: true,
+      message: `Factor ${factor.factorNumber} updated successfully`,
+      factorId: factor.id,
+      factorNumber: factor.factorNumber,
+      mode: factor.mode,
+      totalAmount,
+      paidAmount: newPaid,
+      remainingAmount,
+      status,
+      incomes: finalIncomeIds,
+    });
+  } catch (error) {
+    if (!transaction.finished) await transaction.rollback();
+    if (error instanceof EditFactorError) {
+      return res.status(error.status).json({ success: false, message: error.message, error: error.message });
+    }
+    console.error("Error updating factor:", error);
+    res.status(500).json({ success: false, message: "Failed to update factor", error: error.message });
+  }
+};

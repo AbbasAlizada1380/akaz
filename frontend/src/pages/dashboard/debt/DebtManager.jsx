@@ -65,6 +65,11 @@ const DebtManager = () => {
       alert("Please fill all required fields (purpose, amount, department)");
       return;
     }
+    const numericAmount = parseFloat(form.amount);
+    if (isNaN(numericAmount) || numericAmount === 0) {
+      alert("Amount must be a non-zero number (negative amounts are allowed)");
+      return;
+    }
     if (form.receiverType === "staff" && !form.staffId) {
       alert("Please select a staff member");
       return;
@@ -334,6 +339,9 @@ const DebtManager = () => {
                   className="w-full px-4 py-2 border border-gray-300 rounded-lg"
                   required
                 />
+                <p className="text-xs text-gray-500 mt-1">
+                  Negative amounts are allowed (e.g. when the company owes this person).
+                </p>
               </div>
 
               {/* Department */}
@@ -431,8 +439,11 @@ const DebtManager = () => {
                             <td className="px-6 py-4 whitespace-nowrap text-sm">
                               {debt.debtDepartment?.name || debt.departmentId}
                             </td>
-                            <td className="px-6 py-4 whitespace-nowrap text-sm text-right">
+                            <td className={`px-6 py-4 whitespace-nowrap text-sm text-right ${parseFloat(debt.amount) < 0 ? "text-purple-700 font-medium" : ""}`}>
                               {parseFloat(debt.amount).toFixed(2)}
+                              {parseFloat(debt.amount) < 0 && (
+                                <span className="block text-[10px] text-purple-600">negative</span>
+                              )}
                             </td>
                             <td className="px-6 py-4 whitespace-nowrap text-sm text-right text-green-600">
                               {paidAmount.toFixed(2)}

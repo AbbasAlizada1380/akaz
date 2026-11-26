@@ -29,8 +29,7 @@ const Payment = sequelize.define(
     amount: {
       type: DataTypes.DECIMAL(10, 2),
       allowNull: false,
-      validate: { min: 0 },
-      comment: "Amount paid",
+      comment: "Amount paid (carries the debt's sign: negative for negative debts)",
     },
     description: {
       type: DataTypes.TEXT,

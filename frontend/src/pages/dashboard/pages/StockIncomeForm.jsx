@@ -4,7 +4,23 @@ import axios from 'axios';
 
 const BASE_URL = import.meta.env.VITE_BASE_URL;
 
-const StockIncomeForm = ({ onSuccess, departments, sellers, exists }) => {
+const emptyRow = (department = "") => ({
+    id: null,
+    existId: "",
+    code_number: "",
+    newExist: "",
+    department,
+    type: "quantity",
+    amount: "",
+    net_unite_price: "",
+    sell_price: "",
+    expense: "0",
+});
+
+const StockIncomeForm = ({ onSuccess, departments, sellers, exists, editingFactor = null, onCancelEdit }) => {
+    const isEditMode = !!editingFactor;
+    const [saving, setSaving] = useState(false);
+    const [notes, setNotes] = useState("");
     const [sellerMode, setSellerMode] = useState("existing");
     const [sellerId, setSellerId] = useState("");
     const [newSeller, setNewSeller] = useState("");
@@ -13,19 +29,58 @@ const StockIncomeForm = ({ onSuccess, departments, sellers, exists }) => {
     const [paidAmount, setPaidAmount] = useState("");
     const [factorMode, setFactorMode] = useState("stock");
 
-    const [rows, setRows] = useState([
-        {
-            existId: "",
-            code_number: "",
-            newExist: "",
-            department: "",
-            type: "quantity",
-            amount: "",
-            net_unite_price: "",
-            sell_price: "",
-            expense: "",
-        },
-    ]);
+    const [rows, setRows] = useState([emptyRow()]);
+
+    const resetForm = () => {
+        setRows([emptyRow()]);
+        setSellerMode("existing");
+        setSellerId("");
+        setNewSeller("");
+        setPaidAmount("");
+        setGlobalDepartmentId("");
+        setGlobalExpense("");
+        setFactorMode("stock");
+        setNotes("");
+    };
+
+    /* ============================================================
+       EDIT MODE: load the selected factor into the form
+    ============================================================ */
+    useEffect(() => {
+        if (!editingFactor) {
+            resetForm();
+            return;
+        }
+        const incomes = editingFactor.incomeDetails || [];
+        const firstDept = editingFactor.dep_Number
+            || incomes[0]?.stockIncomeStockExist?.departmentId
+            || incomes[0]?.departmentId
+            || "";
+        setSellerMode("existing");
+        setSellerId(String(editingFactor.sellerId || ""));
+        setNewSeller("");
+        setGlobalDepartmentId(firstDept ? String(firstDept) : "");
+        setGlobalExpense("");
+        setFactorMode(editingFactor.mode || "stock");
+        setNotes(editingFactor.notes || "");
+        setPaidAmount(String(parseFloat(editingFactor.paidAmount || 0)));
+        setRows(
+            incomes.length
+                ? incomes.map((inc) => ({
+                      id: inc.id,
+                      existId: inc.existId ? String(inc.existId) : "",
+                      code_number: inc.code_number || "",
+                      newExist: "",
+                      department: inc.stockIncomeStockExist?.departmentId || inc.departmentId || "",
+                      type: inc.type || "quantity",
+                      amount: String(inc.amount ?? ""),
+                      net_unite_price: String(inc.net_unite_price ?? ""),
+                      sell_price: String(inc.sell_price ?? ""),
+                      expense: String(inc.expense ?? "0"),
+                  }))
+                : [emptyRow(firstDept ? String(firstDept) : "")]
+        );
+    }, [editingFactor]);
 
     /* ============================================================
        Filter existing products based on selected global department
@@ -43,6 +98,16 @@ const StockIncomeForm = ({ onSuccess, departments, sellers, exists }) => {
             ex => ex.code_number && String(ex.code_number).trim() !== ""
         );
     }, [filteredExists]);
+
+    // Products referenced by the factor being edited (fallback if not in `exists`)
+    const factorProducts = useMemo(() => {
+        const map = {};
+        (editingFactor?.incomeDetails || []).forEach((inc) => {
+            const ex = inc.stockIncomeStockExist;
+            if (ex) map[String(ex.id)] = { ...ex, code_number: ex.code_number || inc.code_number };
+        });
+        return map;
+    }, [editingFactor]);
 
     const computeTotalCostWithoutExpense = () => {
         let total = 0;
@@ -127,6 +192,7 @@ const StockIncomeForm = ({ onSuccess, departments, sellers, exists }) => {
     }, [globalDepartmentId]);
 
     useEffect(() => {
+        if (isEditMode) return; // keep the factor's original products while editing
         setRows(prevRows =>
             prevRows.map(row => {
                 if (row.existId && globalDepartmentId) {
@@ -150,20 +216,7 @@ const StockIncomeForm = ({ onSuccess, departments, sellers, exists }) => {
     }, [globalDepartmentId, filteredExists]);
 
     const addRow = () => {
-        setRows([
-            ...rows,
-            {
-                existId: "",
-                code_number: "",
-                newExist: "",
-                department: globalDepartmentId,
-                type: "quantity",
-                amount: "",
-                net_unite_price: "",
-                sell_price: "",
-                expense: "0",
-            },
-        ]);
+        setRows([...rows, emptyRow(globalDepartmentId)]);
     };
 
     const removeRow = (index) => {
@@ -191,7 +244,7 @@ const StockIncomeForm = ({ onSuccess, departments, sellers, exists }) => {
             newRows[index].existId = value;
             if (value) {
                 newRows[index].newExist = "";
-                const selected = filteredExists.find(ex => String(ex.id) === String(value));
+                const selected = exists.find(ex => String(ex.id) === String(value));
                 newRows[index].department = selected?.departmentId || "";
                 newRows[index].code_number = selected?.code_number || "";
             } else {
@@ -291,9 +344,10 @@ const StockIncomeForm = ({ onSuccess, departments, sellers, exists }) => {
                 const codeNumber = (row.code_number || "").trim() || null;
 
                 if (row.existId) {
-                    const fullExist = exists.find(ex => String(ex.id) === String(row.existId));
-                    if (!fullExist) throw new Error(`Product with id ${row.existId} not found`);
+                    const fullExist = exists.find(ex => String(ex.id) === String(row.existId))
+                        || { id: row.existId };
                     return {
+                        ...(row.id ? { id: row.id } : {}),
                         code_number: codeNumber,
                         exist: fullExist,
                         type: row.type,
@@ -304,6 +358,7 @@ const StockIncomeForm = ({ onSuccess, departments, sellers, exists }) => {
                     };
                 }
                 return {
+                    ...(row.id ? { id: row.id } : {}),
                     code_number: codeNumber,
                     exist: {
                         name: row.newExist.trim(),
@@ -317,34 +372,27 @@ const StockIncomeForm = ({ onSuccess, departments, sellers, exists }) => {
                 };
             }),
             paidAmount: paid,
+            notes: notes.trim() || null,
             departmentId: globalDepartmentId || null,
         };
 
+        setSaving(true);
         try {
-            await axios.post(`${BASE_URL}/stockIncome`, payload);
-            alert("All data saved successfully");
-            setRows([{
-                existId: "",
-                code_number: "",
-                newExist: "",
-                department: "",
-                type: "quantity",
-                amount: "",
-                net_unite_price: "",
-                sell_price: "",
-                expense: "0",
-            }]);
-            setSellerMode("existing");
-            setSellerId("");
-            setNewSeller("");
-            setPaidAmount("");
-            setGlobalDepartmentId("");
-            setGlobalExpense("");
-            setFactorMode("stock");
+            if (isEditMode) {
+                const res = await axios.put(`${BASE_URL}/stockIncome/factor/${editingFactor.id}`, payload);
+                alert(res.data?.message || "Factor updated successfully");
+            } else {
+                await axios.post(`${BASE_URL}/stockIncome`, payload);
+                alert("All data saved successfully");
+            }
+            resetForm();
             if (onSuccess) onSuccess();
         } catch (err) {
             console.error(err);
-            alert("Error saving batch data. Check console.");
+            const msg = err.response?.data?.message || err.response?.data?.error || err.message;
+            alert(`Error saving data: ${msg}`);
+        } finally {
+            setSaving(false);
         }
     };
 
@@ -355,6 +403,27 @@ const StockIncomeForm = ({ onSuccess, departments, sellers, exists }) => {
 
     return (
         <form onSubmit={handleSubmit} className="divide-y divide-gray-200">
+            {isEditMode && (
+                <div className="px-6 py-4 sm:px-8 bg-amber-50 border-l-4 border-amber-500 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                        <p className="text-sm font-semibold text-amber-800">
+                            Editing factor {editingFactor.factorNumber}
+                        </p>
+                        <p className="text-xs text-amber-700">
+                            {editingFactor.mode === "stock"
+                                ? "This factor is already in stock — inventory will be adjusted by the difference."
+                                : "This factor is pending — stock will only change when it is approved."}
+                        </p>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => { resetForm(); onCancelEdit && onCancelEdit(); }}
+                        className="px-4 py-2 text-sm font-medium rounded-md border border-amber-300 text-amber-800 bg-white hover:bg-amber-100 transition"
+                    >
+                        Cancel Edit
+                    </button>
+                </div>
+            )}
             {/* Seller Section */}
             <div className="px-6 py-6 sm:px-8">
                 <h2 className="text-lg font-medium text-gray-900 mb-4">Seller Information</h2>
@@ -426,6 +495,7 @@ const StockIncomeForm = ({ onSuccess, departments, sellers, exists }) => {
                                 value="stock"
                                 checked={factorMode === "stock"}
                                 onChange={() => setFactorMode("stock")}
+                                disabled={isEditMode}
                                 className="h-4 w-4 text-primary focus:ring-primary border-gray-300"
                             />
                             <span className="ml-2 text-sm text-gray-700">
@@ -439,6 +509,7 @@ const StockIncomeForm = ({ onSuccess, departments, sellers, exists }) => {
                                 value="pending"
                                 checked={factorMode === "pending"}
                                 onChange={() => setFactorMode("pending")}
+                                disabled={isEditMode}
                                 className="h-4 w-4 text-primary focus:ring-primary border-gray-300"
                             />
                             <span className="ml-2 text-sm text-gray-700">
@@ -448,7 +519,9 @@ const StockIncomeForm = ({ onSuccess, departments, sellers, exists }) => {
                         </label>
                     </div>
                     <div className="text-xs text-gray-500 mt-2">
-                        {factorMode === "stock" ? (
+                        {isEditMode ? (
+                            <span className="text-gray-600">Mode can't be changed while editing — use Approve / Reject in the factor list for pending factors.</span>
+                        ) : factorMode === "stock" ? (
                             <span className="text-green-600">✓ All items in this factor will be added to stock immediately</span>
                         ) : (
                             <span className="text-yellow-600">⏳ All items in this factor will be marked as pending and require approval</span>
@@ -531,7 +604,7 @@ const StockIncomeForm = ({ onSuccess, departments, sellers, exists }) => {
                             {rows.map((row, idx) => {
                                 let departmentDisplay = "";
                                 if (row.existId) {
-                                    const p = filteredExists.find(ex => String(ex.id) === String(row.existId));
+                                    const p = exists.find(ex => String(ex.id) === String(row.existId));
                                     departmentDisplay = p?.department?.name || getDepartmentName(p?.departmentId) || "—";
                                 } else {
                                     departmentDisplay = getDepartmentName(row.department) || "—";
@@ -539,7 +612,7 @@ const StockIncomeForm = ({ onSuccess, departments, sellers, exists }) => {
                                 const productLocked = !!row.existId;
 
                                 return (
-                                    <tr key={idx}>
+                                    <tr key={row.id ? `inc-${row.id}` : `new-${idx}`} className={row.id ? "" : (isEditMode ? "bg-green-50/40" : "")}>
                                         <td className="px-4 py-2 text-center text-gray-500">{idx + 1}</td>
 
                                         {/* Code Number — free-text input with datalist of existing codes */}
@@ -569,7 +642,12 @@ const StockIncomeForm = ({ onSuccess, departments, sellers, exists }) => {
                                                 className="block w-48 rounded-md border-gray-300 shadow-sm focus:border-primary focus:ring-primary sm:text-sm"
                                             >
                                                 <option value="">Select product</option>
-                                                {filteredExists.map((ex) => (
+                                                {(row.existId && !filteredExists.some(ex => String(ex.id) === String(row.existId))
+                                                    ? [...filteredExists, ...(exists.some(ex => String(ex.id) === String(row.existId))
+                                                        ? exists.filter(ex => String(ex.id) === String(row.existId))
+                                                        : [factorProducts[String(row.existId)] || { id: row.existId, name: `Product #${row.existId}` }])]
+                                                    : filteredExists
+                                                ).map((ex) => (
                                                     <option key={ex.id} value={ex.id}>
                                                         {ex.name}
                                                         {ex.code_number ? ` [${ex.code_number}]` : ""}
@@ -712,15 +790,35 @@ const StockIncomeForm = ({ onSuccess, departments, sellers, exists }) => {
                     />
                     <p className="text-xs text-gray-500 mt-1">Amount actually paid (can be partial)</p>
                 </div>
+                <div className="mt-4">
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Notes</label>
+                    <textarea
+                        rows="2"
+                        value={notes}
+                        onChange={(e) => setNotes(e.target.value)}
+                        placeholder="Optional notes for this factor"
+                        className="block w-full max-w-xl rounded-md border-gray-300 shadow-sm focus:border-primary focus:ring-primary sm:text-sm"
+                    />
+                </div>
             </div>
 
             {/* Submit Button */}
-            <div className="px-6 py-6 sm:px-8 flex justify-end">
+            <div className="px-6 py-6 sm:px-8 flex justify-end gap-3">
+                {isEditMode && (
+                    <button
+                        type="button"
+                        onClick={() => { resetForm(); onCancelEdit && onCancelEdit(); }}
+                        className="inline-flex items-center px-6 py-2 border border-gray-300 text-base font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 transition"
+                    >
+                        Cancel
+                    </button>
+                )}
                 <button
                     type="submit"
-                    className="inline-flex items-center px-6 py-2 border border-transparent text-base font-medium rounded-md shadow-sm text-white bg-primary hover:bg-primary/90 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary transition"
+                    disabled={saving}
+                    className="inline-flex items-center px-6 py-2 border border-transparent text-base font-medium rounded-md shadow-sm text-white bg-primary hover:bg-primary/90 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary transition disabled:opacity-60"
                 >
-                    Save All Rows
+                    {saving ? "Saving..." : isEditMode ? "Update Factor" : "Save All Rows"}
                 </button>
             </div>
         </form>

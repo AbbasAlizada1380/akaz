@@ -11,7 +11,8 @@ const PaymentForm = ({ debtId, onClose, onSuccess }) => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!amount || amount <= 0) return alert("Amount must be >0");
+    const num = parseFloat(amount);
+    if (isNaN(num) || num === 0) return alert("Amount must be a non-zero number");
     setSubmitting(true);
     try {
       await axios.post(`${BASE_URL}/payment`, {
@@ -43,6 +44,9 @@ const PaymentForm = ({ debtId, onClose, onSuccess }) => {
             className="w-full border border-gray-300 rounded-lg px-4 py-2 focus:ring-2 focus:ring-blue-500"
             required
           />
+          <p className="text-xs text-gray-500 mt-1">
+            For a negative debt, the payment is recorded as negative automatically.
+          </p>
         </div>
         <div className="md:col-span-2">
           <label className="block text-sm font-medium text-gray-700 mb-1">Description (optional)</label>

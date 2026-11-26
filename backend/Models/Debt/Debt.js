@@ -26,14 +26,13 @@ const Debt = sequelize.define(
     amount: {
       type: DataTypes.DECIMAL(10, 2),
       allowNull: false,
-      validate: { min: 0 },
+      // Can be negative (e.g. the company owes this person / advance in the other direction)
     },
     remainingAmount: {
       type: DataTypes.DECIMAL(10, 2),
       allowNull: false,
       defaultValue: 0,
-      validate: { min: 0 },
-      comment: "Outstanding balance after payments",
+      comment: "Outstanding balance after payments (same sign as amount; 0 = settled)",
     },
     departmentId: {
       type: DataTypes.INTEGER,
@@ -46,7 +45,7 @@ const Debt = sequelize.define(
     isActive: {
       type: DataTypes.BOOLEAN,
       defaultValue: true,
-      comment: "True = unpaid (remainingAmount > 0), false = fully paid",
+      comment: "True = unsettled (remainingAmount != 0), false = fully settled",
     },
     description: {
       type: DataTypes.TEXT,

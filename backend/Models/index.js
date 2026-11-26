@@ -30,12 +30,16 @@ import Attendance from './Staff/salary/Attendence.js';
 import SalaryList from './Staff/salary/SalaryList.js';      // ← was missing
 import PaidSalary from './Staff/salary/PaidSalary.js';      // ← was missing
 
+// Sales
+import Quotation from './Sales/Quotation.js';
+
 // Debt
 import Debt from './Debt/Debt.js';
 import Payment from './Debt/Payment.js';
 import NonStaff from './Debt/NonStaff.js';
 
 const models = {
+  Quotation,
   Department,
   Seller,
   StockIncome,
@@ -208,6 +212,20 @@ Customer.associate = (models) => {
   Customer.hasMany(models.Bill,            { foreignKey: 'customerId', as: 'customerBills' });
 };
 
+// ---------- Quotation ----------
+Quotation.associate = (models) => {
+  Quotation.belongsTo(models.Customer, {
+    foreignKey: 'customerId',
+    as: 'quotationCustomer',
+    constraints: false,
+  });
+  Quotation.belongsTo(models.Bill, {
+    foreignKey: 'billId',
+    as: 'quotationBill',
+    constraints: false,
+  });
+};
+
 // ---------- CustomerAccount ----------
 CustomerAccount.associate = (models) => {
   CustomerAccount.belongsTo(models.Customer, {
@@ -369,6 +387,7 @@ Object.keys(models).forEach((modelName) => {
 
 export {
   sequelize,
+  Quotation,
   Department,
   Seller,
   StockIncome,

@@ -3,6 +3,7 @@ import React, { useState, useEffect } from "react";
 import axios from "axios";
 import BillsList from "../BillsList";
 import SellForm from "./SellForm";
+import QuotationsList from "./QuotationsList";
 
 const BASE_URL = import.meta.env.VITE_BASE_URL;
 
@@ -40,6 +41,18 @@ const SellManager = () => {
   // Edit mode
   const [isEditMode, setIsEditMode] = useState(false);
   const [editingBillId, setEditingBillId] = useState(null);
+
+  // Quotation mode
+  // docMode: "invoice" → real sale, "quotation" → price offer only (no stock / money changes)
+  const [docMode, setDocMode] = useState("invoice");
+  const [editingQuotation, setEditingQuotation] = useState(null);     // quotation being edited
+  const [convertingQuotation, setConvertingQuotation] = useState(null); // quotation being turned into an invoice
+  const [validUntil, setValidUntil] = useState("");
+  const [listTab, setListTab] = useState("invoices");
+  const [quotationsKey, setQuotationsKey] = useState(0);
+  const isQuotationMode = docMode === "quotation";
+  const formTopRef = React.useRef(null);
+  const scrollToForm = () => formTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
 
   // Helper
   const toInt = (val) => Math.round(parseFloat(val) || 0);
@@ -102,8 +115,12 @@ const SellManager = () => {
         total: 0,
       }]);
 
+      setEditingQuotation(null);
+      setConvertingQuotation(null);
+      setDocMode("invoice");
       setEditingBillId(billId);
       setIsEditMode(true);
+      scrollToForm();
     } catch (err) {
       setSubmitMessage({ type: "error", text: err.message });
     }
@@ -112,8 +129,91 @@ const SellManager = () => {
   const cancelEdit = () => {
     setIsEditMode(false);
     setEditingBillId(null);
+    setEditingQuotation(null);
+    setConvertingQuotation(null);
     resetForm();
     setSubmitMessage({ type: "", text: "" });
+  };
+
+  // --- Load a quotation into the form (purpose: "edit" | "convert") ---
+  const loadQuotation = async (quotationId, purpose) => {
+    setSubmitting(false);
+    setSubmitMessage({ type: "", text: "" });
+    try {
+      const res = await axios.get(`${BASE_URL}/quotation/${quotationId}`);
+      const q = res.data.quotation;
+      if (!q) throw new Error("Quotation not found");
+      if (q.status === "converted") throw new Error(`Quotation ${q.quoteNumber} was already converted`);
+
+      if (q.customerId) {
+        setCustomerType("existing");
+        setCustomerId(String(q.customerId));
+        setNewCustomerName("");
+      } else {
+        setCustomerType("new");
+        setCustomerId("");
+        setNewCustomerName(q.customerName || "");
+      }
+      setNotes(q.notes || "");
+      setReceipt("");
+      setValidUntil(q.validUntil || "");
+
+      const base = Date.now();
+      const mapped = (q.items || []).map((it, index) => {
+        const product = allProducts.find((p) => p.id === Number(it.existId));
+        const amount = parseFloat(it.amount) || 0;
+        const unitPrice = toInt(it.unit_price);
+        const discountPercent = parseFloat(it.discount_percent) || 0;
+        const rawTotal = amount * unitPrice;
+        return {
+          id: base + index,
+          departmentId: product?.departmentId ?? (it.departmentId != null ? Number(it.departmentId) : null),
+          productId: Number(it.existId),
+          productName: product?.name || it.name || "",
+          codeNumber: (product?.code_number ?? it.code_number) != null ? String(product?.code_number ?? it.code_number) : "",
+          amount: it.amount,
+          unitPrice,
+          discountPercent,
+          total: rawTotal,
+          discountedTotal: rawTotal - Math.round(rawTotal * (discountPercent / 100)),
+        };
+      });
+      setItems(mapped.length ? mapped : [{
+        id: base, departmentId: "", productId: "", productName: "", amount: "",
+        unitPrice: "", discountPercent: 0, discountedTotal: 0, total: 0,
+      }]);
+
+      setIsEditMode(false);
+      setEditingBillId(null);
+      if (purpose === "convert") {
+        setEditingQuotation(null);
+        setConvertingQuotation(q);
+        setDocMode("invoice");
+        if (!q.allInStock) {
+          setSubmitMessage({
+            type: "error",
+            text: "Some items don't have enough stock right now (highlighted in red). Adjust them before converting.",
+          });
+        }
+      } else {
+        setConvertingQuotation(null);
+        setEditingQuotation(q);
+        setDocMode("quotation");
+      }
+      scrollToForm();
+    } catch (err) {
+      setSubmitMessage({ type: "error", text: err.response?.data?.message || err.message });
+      scrollToForm();
+    }
+  };
+
+  // Switch between "New Sale" and "New Quotation" (only when not editing)
+  const switchDocMode = (mode) => {
+    if (mode === docMode) return;
+    setDocMode(mode);
+    setReceipt("");
+    setSubmitMessage({ type: "", text: "" });
+    if (mode === "invoice") setValidUntil("");
   };
 
   // --- Data fetching ---
@@ -292,6 +392,7 @@ const SellManager = () => {
   };
 
   const validateReceipt = () => {
+    if (isQuotationMode) return true; // no payment on a quotation
     const receiptAmount = parseFloat(receipt) || 0;
     // ALLOW NEGATIVE: Removed the < 0 check
     if (isNaN(receiptAmount)) {
@@ -347,6 +448,13 @@ const SellManager = () => {
       payload.newCustomerName = newCustomerName.trim();
     }
 
+    if (isQuotationMode) {
+      delete payload.receipt;
+      payload.validUntil = validUntil || null;
+    } else if (convertingQuotation) {
+      payload.quotationId = convertingQuotation.id;
+    }
+
     return payload;
   };
 
@@ -370,6 +478,7 @@ const SellManager = () => {
     ]);
     setReceipt("");
     setNotes("");
+    setValidUntil("");
   };
 
   // --- Refresh data ---
@@ -383,6 +492,7 @@ const SellManager = () => {
       setCustomers(customersRes.data.customers || customersRes.data.data || []);
     }
     setBillsKey(prev => prev + 1);
+    setQuotationsKey(prev => prev + 1);
   };
 
   // --- Submit handler (POST for create, PUT for update) ---
@@ -399,7 +509,20 @@ const SellManager = () => {
     setSubmitting(true);
     try {
       let res;
-      if (isEditMode && editingBillId) {
+      if (isQuotationMode) {
+        // QUOTATION: create or update – no stock / money changes
+        if (editingQuotation) {
+          res = await axios.put(`${BASE_URL}/quotation/${editingQuotation.id}`, payload);
+        } else {
+          res = await axios.post(`${BASE_URL}/quotation`, payload);
+        }
+        setSubmitMessage({
+          type: "success",
+          text: res.data.message || "Quotation saved",
+        });
+        setEditingQuotation(null);
+        setListTab("quotations");
+      } else if (isEditMode && editingBillId) {
         // UPDATE
         res = await axios.put(`${BASE_URL}/Bill/bills/${editingBillId}`, payload);
         setSubmitMessage({
@@ -412,8 +535,14 @@ const SellManager = () => {
         const data = res.data;
         setSubmitMessage({
           type: "success",
-          text: `Sale recorded! Bill #${data.bill.billNumber || data.bill.id} - Remaining: ${data.bill.remainingAmount}`,
+          text: data.quotation
+            ? `Quotation ${data.quotation.quoteNumber} converted! Invoice #${data.bill.billNumber} - Remaining: ${data.bill.remainingAmount}`
+            : `Sale recorded! Bill #${data.bill.billNumber || data.bill.id} - Remaining: ${data.bill.remainingAmount}`,
         });
+        if (data.quotation) {
+          setConvertingQuotation(null);
+          setListTab("invoices");
+        }
       }
       resetForm();
       setIsEditMode(false);
@@ -422,7 +551,7 @@ const SellManager = () => {
     } catch (err) {
       setSubmitMessage({
         type: "error",
-        text: err.response?.data?.error || err.message || "Submission failed",
+        text: err.response?.data?.message || err.response?.data?.error || err.message || "Submission failed",
       });
     } finally {
       setSubmitting(false);
@@ -438,16 +567,97 @@ const SellManager = () => {
       <div className="max-w-7xl mx-auto space-y-8">
         <div className="text-center">
           <h1 className="text-3xl font-extrabold text-gray-900 sm:text-4xl">
-            {isEditMode ? "Edit Invoice" : "New Sale (Invoice)"}
+            {isEditMode
+              ? "Edit Invoice"
+              : convertingQuotation
+              ? "Convert Quotation to Invoice"
+              : editingQuotation
+              ? "Edit Quotation"
+              : isQuotationMode
+              ? "New Quotation"
+              : "New Sale (Invoice)"}
           </h1>
           <p className="mt-2 text-sm text-gray-600">
-            {isEditMode ? `Editing Bill #${editingBillId}` : "Create a new invoice for a customer"}
+            {isEditMode
+              ? `Editing Bill #${editingBillId}`
+              : convertingQuotation
+              ? `The customer accepted ${convertingQuotation.quoteNumber}. Review, enter the payment and record the sale.`
+              : editingQuotation
+              ? `Editing ${editingQuotation.quoteNumber}`
+              : isQuotationMode
+              ? "Prepare a price offer for a customer. Stock and accounts are not changed until it is converted to an invoice."
+              : "Create a new invoice for a customer"}
           </p>
         </div>
 
-        <div className="bg-white rounded-2xl shadow-xl overflow-hidden">
+        {/* Document type toggle (hidden while editing / converting) */}
+        {!isEditMode && !editingQuotation && !convertingQuotation && (
+          <div className="flex justify-center">
+            <div className="inline-flex rounded-lg border border-gray-300 bg-white p-1 shadow-sm">
+              <button
+                type="button"
+                onClick={() => switchDocMode("invoice")}
+                className={`px-5 py-2 text-sm font-medium rounded-md transition ${
+                  !isQuotationMode ? "bg-blue-600 text-white shadow" : "text-gray-600 hover:bg-gray-100"
+                }`}
+              >
+                Invoice (Sale)
+              </button>
+              <button
+                type="button"
+                onClick={() => switchDocMode("quotation")}
+                className={`px-5 py-2 text-sm font-medium rounded-md transition ${
+                  isQuotationMode ? "bg-amber-500 text-white shadow" : "text-gray-600 hover:bg-gray-100"
+                }`}
+              >
+                Quotation
+              </button>
+            </div>
+          </div>
+        )}
+
+        {(editingQuotation || convertingQuotation) && (
+          <div
+            className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border-l-4 px-5 py-3 ${
+              convertingQuotation ? "bg-green-50 border-green-500" : "bg-amber-50 border-amber-500"
+            }`}
+          >
+            <p className={`text-sm font-medium ${convertingQuotation ? "text-green-800" : "text-amber-800"}`}>
+              {convertingQuotation
+                ? `Converting ${convertingQuotation.quoteNumber} → this will create a real invoice, reduce stock and record the payment.`
+                : `Editing quotation ${editingQuotation.quoteNumber}`}
+            </p>
+            <button
+              type="button"
+              onClick={cancelEdit}
+              className="px-4 py-1.5 text-sm rounded-md border border-gray-300 bg-white hover:bg-gray-50"
+            >
+              Cancel
+            </button>
+          </div>
+        )}
+
+        <div
+          ref={formTopRef}
+          className={`bg-white rounded-2xl shadow-xl overflow-hidden scroll-mt-4 ${
+            isQuotationMode ? "ring-2 ring-amber-300" : convertingQuotation ? "ring-2 ring-green-400" : ""
+          }`}
+        >
           <SellForm
-            key={isEditMode ? `edit-${editingBillId}` : 'create'}
+            key={
+              isEditMode
+                ? `edit-${editingBillId}`
+                : convertingQuotation
+                ? `convert-${convertingQuotation.id}`
+                : editingQuotation
+                ? `quote-${editingQuotation.id}`
+                : `create-${docMode}`
+            }
+            isQuotationMode={isQuotationMode}
+            isQuotationEdit={!!editingQuotation}
+            isConvertingQuotation={!!convertingQuotation}
+            validUntil={validUntil}
+            setValidUntil={setValidUntil}
             customerType={customerType}
             setCustomerType={setCustomerType}
             customerId={customerId}
@@ -478,10 +688,36 @@ const SellManager = () => {
         </div>
 
         <div className="border-t border-gray-200 pt-8">
-          <h2 className="text-2xl font-bold text-gray-900 mb-6">
-            {isEditMode ? "All Invoices (editing mode)" : "Recent Invoices"}
-          </h2>
-          <BillsList key={billsKey} onEditBill={loadBillForEdit} />
+          <div className="flex space-x-2 border-b border-gray-200 mb-4">
+            <button
+              type="button"
+              onClick={() => setListTab("invoices")}
+              className={`px-6 py-3 text-sm font-medium rounded-t-lg transition ${
+                listTab === "invoices" ? "bg-cyan-600 text-white shadow" : "text-gray-600 hover:bg-gray-100"
+              }`}
+            >
+              Invoices
+            </button>
+            <button
+              type="button"
+              onClick={() => setListTab("quotations")}
+              className={`px-6 py-3 text-sm font-medium rounded-t-lg transition ${
+                listTab === "quotations" ? "bg-amber-500 text-white shadow" : "text-gray-600 hover:bg-gray-100"
+              }`}
+            >
+              Quotations
+            </button>
+          </div>
+          {listTab === "invoices" ? (
+            <BillsList key={billsKey} onEditBill={loadBillForEdit} />
+          ) : (
+            <QuotationsList
+              key={quotationsKey}
+              onEditQuotation={(id) => loadQuotation(id, "edit")}
+              onConvertQuotation={(id) => loadQuotation(id, "convert")}
+              activeQuotationId={editingQuotation?.id || convertingQuotation?.id}
+            />
+          )}
         </div>
       </div>
     </div>

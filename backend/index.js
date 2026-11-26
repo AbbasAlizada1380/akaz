@@ -27,6 +27,7 @@ import nonstaffRouter from "./Routes/Debt/nonstaffRouter.js";
 import databaseRoute from "./Routes/databaseRoute.js";
 import attendanceRoute from "./Routes/Staff/salary/attendanceRouter.js";
 import salaryRoute from "./Routes/Staff/salary/salaryListRouter.js";
+import QuotationRoute from "./Routes/Sales/QuotationRoute.js";
 const FRONT_URL = process.env.FRONT_URL
 const port = 8038;
 const app = express();
@@ -76,6 +77,7 @@ app.use("/customer", CustomerRoute);
 app.use("/expense", ExpenseRoute);
 app.use("/stockIncome", StockIncomeRoute);
 app.use("/sells", SellsRoute);
+app.use("/quotation", QuotationRoute);
 app.use("/stockExist", StockExistRoute);
 app.use("/pay", PayRoute);
 app.use("/receive", ReceiveRoute);
