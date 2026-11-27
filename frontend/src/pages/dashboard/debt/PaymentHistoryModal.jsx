@@ -2,7 +2,7 @@
 import React, { useState, useEffect } from "react";
 import axios from "axios";
 import PaymentForm from "./PaymentForm";
-import { LuX, LuHistory, LuDollarSign } from "react-icons/lu";
+import { LuX, LuHistory, LuDollarSign, LuPrinter } from "react-icons/lu";
 import moment from "moment-jalaali";
 
 const BASE_URL = import.meta.env.VITE_BASE_URL;
@@ -11,7 +11,7 @@ moment.loadPersian({ usePersianDigits: false, dialect: "persian-modern" });
 
 const fmt = (n) => Number(n || 0).toFixed(2);
 
-const PaymentHistoryModal = ({ debt, onClose, onPaymentSuccess }) => {
+const PaymentHistoryModal = ({ debt, onClose, onPaymentSuccess, onPrint }) => {
   const [payments, setPayments] = useState([]);
   const [loading, setLoading] = useState(true);
 
@@ -88,12 +88,24 @@ const PaymentHistoryModal = ({ debt, onClose, onPaymentSuccess }) => {
               </p>
             )}
           </div>
-          <button
-            onClick={onClose}
-            className="text-gray-500 hover:text-gray-700"
-          >
-            <LuX size={20} />
-          </button>
+          <div className="flex items-center gap-3">
+            {onPrint && (
+              <button
+                onClick={() => onPrint(payments)}
+                disabled={loading}
+                className="px-3 py-1.5 bg-cyan-600 hover:bg-cyan-700 text-white rounded-lg text-sm flex items-center gap-2 disabled:opacity-50"
+                title="Print debt bill"
+              >
+                <LuPrinter size={16} /> Print Bill
+              </button>
+            )}
+            <button
+              onClick={onClose}
+              className="text-gray-500 hover:text-gray-700"
+            >
+              <LuX size={20} />
+            </button>
+          </div>
         </div>
 
         <div className="p-6 space-y-6">

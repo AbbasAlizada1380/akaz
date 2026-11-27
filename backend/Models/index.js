@@ -9,6 +9,7 @@ import SellerAccount from './Seller/SellerAccount.js';
 import StockIncome from './Stock/StockIncome.js';
 import Sells from './Stock/Sells.js';
 import StockExist from './Stock/StockExist.js';
+import StockDamage from './Stock/StockDamage.js';
 
 // Finance
 import Pay from './Finance/Pay.js';
@@ -27,8 +28,8 @@ import CustomerAccount from './Customer/CustomerAccount.js';
 import User from './user.js';
 import Staff from './Staff/staff.js';
 import Attendance from './Staff/salary/Attendence.js';
-import SalaryList from './Staff/salary/SalaryList.js';      // ← was missing
-import PaidSalary from './Staff/salary/PaidSalary.js';      // ← was missing
+import SalaryList from './Staff/salary/salaryList.js';      // ← was missing
+import PaidSalary from './Staff/salary/paidSalary.js';      // ← was missing
 
 // Sales
 import Quotation from './Sales/Quotation.js';
@@ -46,6 +47,7 @@ const models = {
   SellerAccount,
   Sells,
   StockExist,
+  StockDamage,
   Pay,
   Receive,
   Customer,
@@ -105,6 +107,25 @@ StockExist.associate = (models) => {
   StockExist.hasMany(models.Sells, {
     foreignKey: 'exist',
     as: 'stockExistSells',
+  });
+  StockExist.hasMany(models.StockDamage, {
+    foreignKey: 'existId',
+    as: 'stockExistDamages',
+    constraints: false,
+  });
+};
+
+// ---------- StockDamage ----------
+StockDamage.associate = (models) => {
+  StockDamage.belongsTo(models.StockExist, {
+    foreignKey: 'existId',
+    as: 'damageStockExist',
+    constraints: false,
+  });
+  StockDamage.belongsTo(models.Department, {
+    foreignKey: 'departmentId',
+    as: 'damageDepartment',
+    constraints: false,
   });
 };
 
@@ -411,4 +432,5 @@ export {
   Debt,
   Payment,
   NonStaff,
+  StockDamage,
 };

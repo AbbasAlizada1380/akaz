@@ -1,6 +1,6 @@
 // components/SalaryListRow.jsx
 import React from "react";
-import { FaClock, FaTrash, FaUserPlus, FaPercent } from "react-icons/fa";
+import { FaClock, FaTrash, FaUserPlus, FaPercent, FaPrint } from "react-icons/fa";
 import ReceiptEditor from "./ReceiptEditor";
 import { sumReceipt } from "./ReceiptCell";
 
@@ -37,6 +37,7 @@ export default function SalaryListRow({
   saving,
   onDelete,
   onAddStaff,                 // ✅ NEW
+  onPrint,
   formatCurrency,
 }) {
   const paid = sumReceipt(row.receipt);
@@ -187,6 +188,17 @@ export default function SalaryListRow({
               "Save"
             )}
           </button>
+
+          {onPrint && (
+            <button
+              onClick={() => onPrint(row)}
+              disabled={saving}
+              className="p-2 rounded-lg text-xs text-cyan-700 hover:bg-cyan-50 transition disabled:opacity-50"
+              title="Print salary bill"
+            >
+              <FaPrint />
+            </button>
+          )}
 
           {onAddStaff && (
             <button

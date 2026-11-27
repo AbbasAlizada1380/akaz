@@ -135,25 +135,34 @@ export const updateAttendance = async (req, res) => {
        ========================================================= */
     const updates = { ...req.body };
 
-    // Normalize receipt — accepts numbers OR { amount, note } objects
+    // Normalize receipt — accepts numbers OR { amount, note, date } objects
     if ("receipt" in updates) {
       const raw = updates.receipt;
 
       if (Array.isArray(raw)) {
         updates.receipt = raw
           .map((entry) => {
+            const now = new Date();
+
             if (typeof entry === "number" || typeof entry === "string") {
               const n = Number(entry);
-              return { amount: Number.isFinite(n) ? n : 0, note: null };
+              return {
+                amount: Number.isFinite(n) ? n : 0,
+                note: null,
+                date: now,
+              };
             }
             if (entry && typeof entry === "object") {
               const n = Number(entry.amount ?? entry.value ?? 0);
+              // Accept a provided date; fall back to now
+              const parsedDate = entry.date ? new Date(entry.date) : now;
               return {
                 amount: Number.isFinite(n) ? n : 0,
                 note: entry.note ?? entry.description ?? null,
+                date: Number.isNaN(parsedDate.getTime()) ? now : parsedDate,
               };
             }
-            return { amount: 0, note: null };
+            return { amount: 0, note: null, date: now };
           })
           .filter((e) => e.amount > 0);
       } else {
@@ -199,11 +208,16 @@ export const updateAttendance = async (req, res) => {
               typeof entry === "object" && entry.note
                 ? entry.note
                 : `پرداخت #${idx + 1}`;
+            const date =
+              typeof entry === "object" && entry.date
+                ? new Date(entry.date)
+                : new Date();
 
             return {
               attendanceId: record.id,
               amount,
               note,
+              date: Number.isNaN(date.getTime()) ? new Date() : date,
             };
           }),
           { transaction }

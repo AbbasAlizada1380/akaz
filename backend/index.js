@@ -11,6 +11,8 @@ import SellerRoute from "./Routes/Seller/SellerRoute.js";
 import StockIncomeRoute from "./Routes/Stock/StockIcomeRoute.js";
 import SellsRoute from "./Routes/Stock/SellsRoute.js";
 import StockExistRoute from "./Routes/Stock/StockExistRoute.js";
+import StockDamageRoute from "./Routes/Stock/StockDamageRoute.js";
+import "./Models/index.js"; // register all models + associations before sync
 import PayRoute from "./Routes/Finance/PayRoute.js";
 import ReceiveRoute from "./Routes/Finance/ReceiveRoute.js";
 import CustomerAccountRoute from "./Routes/Customer/CustomerAccountRoute.js";
@@ -79,6 +81,7 @@ app.use("/stockIncome", StockIncomeRoute);
 app.use("/sells", SellsRoute);
 app.use("/quotation", QuotationRoute);
 app.use("/stockExist", StockExistRoute);
+app.use("/stockDamage", StockDamageRoute);
 app.use("/pay", PayRoute);
 app.use("/receive", ReceiveRoute);
 app.use("/customerAccount", CustomerAccountRoute);

@@ -15,6 +15,8 @@ import SalaryListRow from "./SalaryListRow";
 import AddSalaryList from "./AddSalaryList";
 import moment from "moment-jalaali";
 import AddStaffToListModal from "./AddStaffToListModal";
+import PrintReceiptBill, { fmtMoney } from "../../../../components/common/PrintReceiptBill";
+import { normalizeReceipt } from "./ReceiptCell";
 const BASE_URL = import.meta.env.VITE_BASE_URL;
 
 /* Pick the staff object whether the backend alias is `staff` or `attendanceStaff` */
@@ -41,6 +43,7 @@ export default function SalaryLists({ onClose }) {
   moment.loadPersian({ usePersianDigits: false, dialect: "persian-modern" });
 
   const [showAddForm, setShowAddForm] = useState(false);
+  const [printRow, setPrintRow] = useState(null);
 
   /* ---------------- Fetch salary lists ---------------- */
   const fetchLists = async () => {
@@ -682,6 +685,7 @@ export default function SalaryLists({ onClose }) {
                           onSave={saveAttendance}
                           onDelete={deleteAttendance}
                           onAddStaff={() => setShowAddStaff(true)}
+                          onPrint={(r) => setPrintRow(r)}
                           formatCurrency={formatCurrency}
                         />
                       ))}
@@ -712,6 +716,47 @@ export default function SalaryLists({ onClose }) {
           </div>
         </div>
       )}
+      {/* Printable salary bill */}
+      {printRow && selectedList && (() => {
+        const st = rowStaff(printRow);
+        const entries = normalizeReceipt(printRow.receipt);
+        const paid = entries.reduce((s, e) => s + e.amount, 0);
+        const total = toNumber(printRow.total);
+        return (
+          <PrintReceiptBill
+            title={{ fa: "بل پرداخت معاش", en: "Salary Payment Bill" }}
+            billNumber={`S-${printRow.id}`}
+            date={printRow.updatedAt || printRow.createdAt || new Date()}
+            info={[
+              { label: { fa: "اسم کارمند", en: "Employee" }, value: st?.name || `Staff #${printRow.staffId}` },
+              { label: { fa: "نمبر تذکره", en: "NIC" }, value: st?.NIC },
+              { label: { fa: "لیست معاش", en: "Salary List" }, value: selectedList.name },
+              { label: { fa: "دوره", en: "Period" }, value: formatRangeShamsi(selectedList.range) },
+            ]}
+            columns={[
+              { key: "n", label: "#" },
+              { key: "desc", label: { fa: "شرح", en: "Description" } },
+              { key: "amount", label: { fa: "مبلغ", en: "Amount" } },
+            ]}
+            rows={[
+              { n: 1, desc: "معاش / Salary", amount: fmtMoney(printRow.salary) },
+              { n: 2, desc: "اضافه کاری / Overtime", amount: fmtMoney(printRow.overtime) },
+              { n: 3, desc: "مالیات (کسر) / Tax (deducted)", amount: fmtMoney(-toNumber(printRow.tax)) },
+              ...entries.map((e, i) => ({
+                n: 4 + i,
+                desc: `پرداخت / Payment ${i + 1}${e.note ? ` – ${e.note}` : ""}`,
+                amount: fmtMoney(e.amount),
+              })),
+            ]}
+            summary={[
+              { label: { fa: "مجموع معاش", en: "Total Salary" }, value: fmtMoney(total), strong: true },
+              { label: { fa: "پرداخت شده", en: "Paid" }, value: fmtMoney(paid) },
+              { label: { fa: "باقیمانده", en: "Remaining" }, value: fmtMoney(total - paid), strong: true },
+            ]}
+            onClose={() => setPrintRow(null)}
+          />
+        );
+      })()}
     </div>
   );
 }

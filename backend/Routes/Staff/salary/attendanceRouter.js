@@ -6,7 +6,7 @@ import {
   createAttendance,        // ✅ new
   updateAttendance,
   deleteAttendance,
-} from "../../../Controllers/staff/salary/attendanceController.js";
+} from "../../../Controllers/Staff/salary/attendanceController.js";
 
 const attendanceRoute = express.Router();
 

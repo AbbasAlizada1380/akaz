@@ -1,5 +1,5 @@
 import express from 'express';
-import { exportDatabase, importDatabase } from '../controllers/databaseController.js';
+import { exportDatabase, importDatabase } from '../Controllers/databaseController.js';
 // import { authenticate, isAdmin } from '../middleware/auth.js'; // optional
 
 const databaseRoute = express.Router();

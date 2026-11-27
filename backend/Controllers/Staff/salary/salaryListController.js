@@ -74,7 +74,13 @@ export const createSalaryList = async (req, res) => {
     // 2. Build attendance rows and compute each row's pay
     const attendanceRows = activeStaff.map((s) => {
       const attendance = defaultAttendanceJSON();
-      const { salary, overtime, tax, total } = calculatePay(s, attendance);
+      const calculated = calculatePay(s, attendance);
+
+      // Salary is always exactly the staff's stored salary
+      const salary = Number(s.salary);
+      const overtime = Number(calculated.overtime || 0);
+      const tax = Number(calculated.tax || 0);
+      const total = salary + overtime - tax;
 
       return {
         list: null,               // set after SalaryList is created

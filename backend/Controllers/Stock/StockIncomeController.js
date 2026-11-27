@@ -54,26 +54,25 @@ async function updateSellerAccountWithFactor(sellerId, factorId, status, transac
   return sellerAccount;
 }
 
-// Update StockExist with weighted averages
+// Update StockExist with a weighted average of CURRENT stock + the new income.
+// (Previously amount / unit_price were recomputed from the sum of all incomes,
+//  which ignored sold items and damaged items. Working from the current stock
+//  keeps sales and damage adjustments intact.)
 async function updateStockExistFromIncome(existId, newAmount, newUnitPrice, newSellPrice, transaction) {
-  const stockExist = await StockExist.findByPk(existId, { transaction });
+  const stockExist = await StockExist.findByPk(existId, { transaction, lock: transaction?.LOCK?.UPDATE });
   if (!stockExist) {
     throw new Error(`StockExist with id ${existId} not found`);
   }
 
-  const result = await StockIncome.findAll({
-    where: { existId },
-    attributes: [
-      [sequelize.fn('SUM', sequelize.col('amount')), 'totalAmount'],
-      [sequelize.fn('SUM', sequelize.literal('amount * unit_price')), 'totalValue']
-    ],
-    raw: true,
-    transaction
-  });
+  const curAmount = Number(stockExist.amount) || 0;
+  const curUnit = Number(stockExist.unit_price) || 0;
+  const addAmount = Number(newAmount) || 0;
+  const addUnit = Number(newUnitPrice) || 0;
 
-  const totalAmount = parseFloat(result[0]?.totalAmount) || 0;
-  const totalValue = parseFloat(result[0]?.totalValue) || 0;
-  const avgUnitPrice = totalAmount > 0 ? totalValue / totalAmount : 0;
+  const totalAmount = curAmount + addAmount;
+  const avgUnitPrice = totalAmount > 0
+    ? (curAmount * curUnit + addAmount * addUnit) / totalAmount
+    : addUnit;
 
   const sellPriceResult = await StockIncome.findAll({
     where: { existId },
@@ -1217,6 +1216,9 @@ export const updateBatchStockIncome = async (req, res) => {
         }
 
         const patch = { amount: newAmt };
+        // keep value of current stock (incl. damage adjustments), swap old income value for new
+        const newVal = curAmt * curUnit - s.oldVal + s.newVal;
+        if (newAmt > 0 && newVal > 0) patch.unit_price = newVal / newAmt;
         if (s.newSell !== null && s.newSell !== s.oldSell) patch.sell_price = s.newSell;
         await se.update(patch, { transaction });
       }
@@ -1258,36 +1260,7 @@ export const updateBatchStockIncome = async (req, res) => {
       totalAmount += p.total;
     }
 
-    // ---------- 5b. Re-compute average cost of affected products ----------
-    // (from all non-pending income rows of each product, like on create)
-    if (isStockMode) {
-      const affected = new Set([
-        ...oldIncomes.map((i) => Number(i.existId)).filter(Boolean),
-        ...prepared.map((p) => Number(p.existId)),
-      ]);
-      const pendingIds = (await Factor.findAll({ where: { mode: "pending" }, attributes: ["id"], transaction }))
-        .map((f) => f.id);
-      for (const existId of affected) {
-        const where = { existId };
-        if (pendingIds.length) {
-          where[Op.or] = [{ FactorId: null }, { FactorId: { [Op.notIn]: pendingIds } }];
-        }
-        const [agg] = await StockIncome.findAll({
-          where,
-          attributes: [
-            [sequelize.fn("SUM", sequelize.col("amount")), "qty"],
-            [sequelize.fn("SUM", sequelize.literal("amount * unit_price")), "val"],
-          ],
-          raw: true,
-          transaction,
-        });
-        const qty = parseFloat(agg?.qty) || 0;
-        const val = parseFloat(agg?.val) || 0;
-        if (qty > 0) {
-          await StockExist.update({ unit_price: val / qty }, { where: { id: existId }, transaction });
-        }
-      }
-    }
+    // (5b removed: unit price is now adjusted incrementally in step 4)
 
     // ---------- 6. Payment ----------
     const oldPaid = parseFloat(factor.paidAmount) || 0;

@@ -7,7 +7,7 @@ import {
   updateSalaryList,
   deleteSalaryList,
   getPaidSalariesDailyReport,
-} from "../../../Controllers/staff/salary/salaryListController.js";
+} from "../../../Controllers/Staff/salary/salaryListController.js";
 
 const salaryRoute = express.Router();
 salaryRoute.post("/", createSalaryList);

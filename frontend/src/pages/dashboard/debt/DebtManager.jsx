@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from "react";
 import axios from "axios";
 import PaymentForm from "./PaymentForm";
-import { LuPlus, LuTrash2, LuCreditCard, LuDollarSign, LuX, LuHistory } from "react-icons/lu";
+import { LuPlus, LuTrash2, LuCreditCard, LuDollarSign, LuX, LuHistory, LuPrinter } from "react-icons/lu";
+import PrintReceiptBill, { fmtMoney, fmtShamsi } from "../../../components/common/PrintReceiptBill";
 import PaymentHistoryModal from './PaymentHistoryModal';
 import PaymentsManager from "../pages/finance/PaymentsManager"; // adjust path as needed
 import DebtReport from "../pages/report/DebtReport";
@@ -28,6 +29,22 @@ const DebtManager = () => {
   const [editingId, setEditingId] = useState(null);
   const [filterDept, setFilterDept] = useState("");
   const [filterActive, setFilterActive] = useState("all");
+  const [printData, setPrintData] = useState(null); // { debt, payments }
+  const [printingId, setPrintingId] = useState(null);
+
+  const printDebt = async (debt) => {
+    setPrintingId(debt.id);
+    try {
+      const res = await axios.get(`${BASE_URL}/payment/debt/${debt.id}`);
+      setPrintData({ debt, payments: res.data.data || [] });
+    } catch (err) {
+      console.error(err);
+      // Still allow printing the debt itself without payment history
+      setPrintData({ debt, payments: [] });
+    } finally {
+      setPrintingId(null);
+    }
+  };
 
   const fetchData = async () => {
     setLoading(true);
@@ -472,6 +489,14 @@ const DebtManager = () => {
                                   <LuDollarSign size={18} />
                                 </button>
                                 <button
+                                  onClick={() => printDebt(debt)}
+                                  disabled={printingId === debt.id}
+                                  className="text-cyan-700 hover:text-cyan-900 disabled:opacity-50"
+                                  title="Print debt bill"
+                                >
+                                  <LuPrinter size={18} />
+                                </button>
+                                <button
                                   onClick={() => editDebt(debt)}
                                   className="text-indigo-600 hover:text-indigo-800"
                                 >
@@ -518,8 +543,75 @@ const DebtManager = () => {
           debt={showPaymentHistoryModal}
           onClose={() => setShowPaymentHistoryModal(null)}
           onPaymentSuccess={fetchData}
+          onPrint={(payments) => setPrintData({ debt: showPaymentHistoryModal, payments })}
         />
       )}
+
+      {/* Printable debt bill */}
+      {printData && (() => {
+        const { debt, payments } = printData;
+        const amount = Number(debt.amount || 0);
+        const sorted = [...payments].sort(
+          (a, b) => new Date(a.createdAt) - new Date(b.createdAt)
+        );
+        const paid = sorted.reduce((s, p) => s + Number(p.amount || 0), 0);
+        const remaining =
+          debt.remainingAmount !== undefined && debt.remainingAmount !== null
+            ? Number(debt.remainingAmount)
+            : amount - paid;
+        let running = 0;
+        const isStaff = !!debt.staffId;
+        const debtorName = isStaff
+          ? debt.debtStaff?.name || "Staff"
+          : debt.debtNonStaff?.name || "Non‑Staff";
+        return (
+          <PrintReceiptBill
+            title={{ fa: "بل قرضه", en: "Debt Bill" }}
+            billNumber={`D-${debt.id}`}
+            date={debt.createdAt || new Date()}
+            info={[
+              { label: { fa: "اسم قرضدار", en: "Debtor" }, value: debtorName },
+              { label: { fa: "نوعیت", en: "Type" }, value: isStaff ? "کارمند / Staff" : "غیر کارمند / Non-staff" },
+              { label: { fa: "هدف", en: "Purpose" }, value: debt.purpose },
+              { label: { fa: "دیپارتمنت", en: "Department" }, value: debt.debtDepartment?.name || debt.departmentId },
+              { label: { fa: "حالت", en: "Status" }, value: debt.isActive ? "تصفیه نشده / Unpaid" : "تصفیه شده / Paid" },
+            ]}
+            columns={[
+              { key: "n", label: "#" },
+              { key: "date", label: { fa: "تاریخ", en: "Date" } },
+              { key: "desc", label: { fa: "شرح", en: "Description" } },
+              { key: "amount", label: { fa: "مبلغ", en: "Amount" } },
+              { key: "remain", label: { fa: "باقیمانده", en: "Balance" } },
+            ]}
+            rows={[
+              {
+                n: 1,
+                date: fmtShamsi(debt.createdAt),
+                desc: "قرضه داده شده / Debt given",
+                amount: fmtMoney(amount),
+                remain: fmtMoney(amount),
+              },
+              ...sorted.map((p, i) => {
+                running += Number(p.amount || 0);
+                return {
+                  n: i + 2,
+                  date: fmtShamsi(p.createdAt),
+                  desc: `پرداخت / Payment${p.description ? ` – ${p.description}` : ""}`,
+                  amount: fmtMoney(p.amount),
+                  remain: fmtMoney(amount - running),
+                };
+              }),
+            ]}
+            note={debt.description}
+            summary={[
+              { label: { fa: "مبلغ قرضه", en: "Debt Amount" }, value: fmtMoney(amount), strong: true },
+              { label: { fa: "پرداخت شده", en: "Paid" }, value: fmtMoney(paid) },
+              { label: { fa: "باقیمانده", en: "Remaining" }, value: fmtMoney(remaining), strong: true },
+            ]}
+            onClose={() => setPrintData(null)}
+          />
+        );
+      })()}
     </div>
   );
 };

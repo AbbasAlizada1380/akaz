@@ -1,5 +1,5 @@
 import React from "react";
-import Stakeholderpage from "./stakeholderpage";
+import Stakeholderpage from "./Stakeholderpage";
 import CombinedReport from "./report/CombinedReport";
 import DatabaseSync from "./DatabaseSync"
 

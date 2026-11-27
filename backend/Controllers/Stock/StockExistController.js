@@ -35,6 +35,13 @@ export const getAllStockExist = async (req, res) => {
 
     const whereClause = {};
     if (departmentId) whereClause.departmentId = departmentId;
+    if (req.query.search) {
+      const term = `%${req.query.search}%`;
+      whereClause[Op.or] = [
+        { name: { [Op.like]: term } },
+        { code_number: { [Op.like]: term } },
+      ];
+    }
 
     const { count, rows } = await StockExist.findAndCountAll({
       where: whereClause, // 👈 Apply filter
