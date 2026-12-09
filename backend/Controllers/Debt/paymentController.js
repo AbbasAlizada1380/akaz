@@ -4,7 +4,7 @@ import { Op } from "sequelize";
 // Create a new payment for a debt
 export const createPayment = async (req, res) => {
   try {
-    const { debtId, amount, description, paymentDate } = req.body;
+    const { debtId, amount, description } = req.body;
     const entered = parseFloat(amount);
     if (!debtId || isNaN(entered) || entered === 0) {
       return res.status(400).json({ error: "Debt ID and a non-zero amount are required" });
@@ -33,7 +33,6 @@ export const createPayment = async (req, res) => {
       debtId,
       amount: signedAmount,
       description: description || null,
-      paymentDate: paymentDate || new Date().toISOString().slice(0, 10),
       departmentId: debt.departmentId,   // denormalize department
     });
 
@@ -102,11 +101,11 @@ export const getPaymentById = async (req, res) => {
   }
 };
 
-// Update a payment (amount, description, paymentDate)
+// Update a payment (amount, description)
 export const updatePayment = async (req, res) => {
   try {
     const { id } = req.params;
-    const { amount, description, paymentDate } = req.body;
+    const { amount, description } = req.body;
     const payment = await Payment.findByPk(id);
     if (!payment) return res.status(404).json({ error: "Payment not found" });
 
@@ -133,7 +132,6 @@ export const updatePayment = async (req, res) => {
 
     if (finalAmount !== undefined) payment.amount = finalAmount;
     if (description !== undefined) payment.description = description;
-    if (paymentDate !== undefined) payment.paymentDate = paymentDate;
     await payment.save();
 
     res.status(200).json({ success: true, data: payment });
@@ -193,7 +191,8 @@ export const getPaymentsByDebtId = async (req, res) => {
     console.error("Error fetching payments by debtId:", error);
     res.status(500).json({ error: error.message });
   }
-};  
+};
+
 // Get payments within an optional date range and optional department filter
 export const getPaymentsByDateRange = async (req, res) => {
   try {
@@ -202,7 +201,7 @@ export const getPaymentsByDateRange = async (req, res) => {
     const where = {};
 
     if (startDate && endDate) {
-      where.paymentDate = {
+      where.createdAt = {
         [Op.between]: [startDate, endDate],
       };
     } else if (startDate || endDate) {
