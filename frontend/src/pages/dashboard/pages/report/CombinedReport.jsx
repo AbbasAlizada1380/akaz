@@ -262,19 +262,18 @@ const addAnnualSections = (doc, a, margin) => {
     foot: ["Total", "", "", fmt(pt.withdrawals)],
   });
 
+  // Deposits — always shown right after withdrawals (even if empty)
+  subTitle("Partner deposits — details");
   const dRows = [];
   partners.forEach((p) =>
     (p.depositDetails || []).forEach((d) =>
       dRows.push([p.name, formatShamsi(d.date), d.department, fmt(d.amount)])
     )
   );
-  if (dRows.length) {
-    subTitle("Partner deposits — details");
-    table(["Partner", "Date", "Department", "Amount (AFN)"], dRows, {
-      color: GREEN,
-      foot: ["Total", "", "", fmt(pt.deposits)],
-    });
-  }
+  table(["Partner", "Date", "Department", "Amount (AFN)"], dRows, {
+    color: GREEN,
+    foot: ["Total", "", "", fmt(pt.deposits)],
+  });
 
   /* ---------- PART 4: Company value ---------- */
   const o = p4.opening || {};
@@ -337,7 +336,7 @@ const addAnnualSections = (doc, a, margin) => {
 const CombinedReport = () => {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
-  
+
   // To keep the actual DatePicker state objects
   const [fromDate, setFromDate] = useState(null);
   const [toDate, setToDate] = useState(null);
@@ -471,7 +470,7 @@ const CombinedReport = () => {
 
       const pageWidth = doc.internal.pageSize.getWidth();
       const margin = 40;
-      
+
       // Use Shamsi dates for the PDF Title and Filename
       const formattedFrom = formatShamsi(from);
       const formattedTo = formatShamsi(to);
@@ -572,25 +571,37 @@ const CombinedReport = () => {
       // 3. Supplier Payments
       if (paymentsList.length > 0) {
         const paymentRows = paymentsList.map(p => [
-          parseFloat(p.amount).toLocaleString(),
-          p.sellerInfo?.fullname || p.paySeller?.fullname || "Unknown",
-          formatShamsi(p.createdAt),
           p.id.toString().slice(-8),
+          formatShamsi(p.createdAt),
+          p.sellerInfo?.fullname || p.paySeller?.fullname || "Unknown",
+          parseFloat(p.amount).toLocaleString(),
         ]);
-        addDetailSection("Supplier Payments Details", ["Amount (AFN)", "Seller", "Date", "Payment ID"], paymentRows, "Total Payments", paymentsTotal);
+        addDetailSection(
+          "Supplier Payments Details",
+          ["Payment ID", "Date", "Seller", "Amount (AFN)"],
+          paymentRows,
+          "Total Payments",
+          paymentsTotal
+        );
       }
 
       // 4. Expenses
       if (expensesList.length > 0) {
         const expenseRows = expensesList.map(e => [
-          parseFloat(e.amount).toLocaleString(),
-          e.purpose || "—",
-          e.by || "Unknown",
-          e.department?.name || "N/A",
-          formatShamsi(e.createdAt),
           e.id,
+          formatShamsi(e.createdAt),
+          e.expenseDepartment?.name || "N/A",
+          e.by || "Unknown",
+          e.purpose || "—",
+          parseFloat(e.amount).toLocaleString(),
         ]);
-        addDetailSection("Expenses Details", ["Amount (AFN)", "Purpose", "By", "Department", "Date", "ID"], expenseRows, "Total Expenses", expensesTotal);
+        addDetailSection(
+          "Expenses Details",
+          ["ID", "Date", "Department", "By", "Purpose", "Amount (AFN)"],
+          expenseRows,
+          "Total Expenses",
+          expensesTotal
+        );
       }
 
       // 5. Salaries
@@ -665,7 +676,7 @@ const CombinedReport = () => {
         Generate a single PDF with the year-end report (profit &amp; loss, balances, partners, company value) plus summary and detailed data for Benefits, Receipts, Supplier Payments, Expenses, Salaries, Debts, and Debt Payments.
         Only sections with data will be included.
       </p>
-      
+
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         {/* Start Date */}
         <div className="space-y-1">
