@@ -8,6 +8,8 @@
 //
 // GET /report/annual?startDate=YYYY-MM-DD&endDate=YYYY-MM-DD
 //
+// All monetary lists in the response are sorted GREATEST → SMALLEST.
+//
 // Balances "at start" are everything recorded BEFORE startDate.
 // Balances "at end" are everything recorded up to and including endDate.
 // Opening balances that were never entered into the system (old customer /
@@ -89,6 +91,25 @@ const addInto = (target, key, value) => {
   target[key] = (target[key] || 0) + value;
 };
 
+// ---- sorting helpers: greatest money first ----
+
+// Sort an array of objects descending by a numeric field.
+const sortDescBy = (list, field) => [...list].sort((a, b) => num(b[field]) - num(a[field]));
+
+// Reorder an object's keys descending by their numeric value (for breakdowns).
+const orderBreakdownDesc = (obj) =>
+  Object.fromEntries(
+    Object.entries(obj)
+      .map(([k, v]) => [k, round2(v)])
+      .sort((a, b) => Math.abs(num(b[1])) - Math.abs(num(a[1])))
+  );
+
+// Sort a flat object of label → amount descending, as { label, amount }.
+const objectToSortedList = (obj, labelKey = "label", valueKey = "amount") =>
+  Object.entries(obj)
+    .map(([k, v]) => ({ [labelKey]: k, [valueKey]: round2(v) }))
+    .sort((a, b) => num(b[valueKey]) - num(a[valueKey]));
+
 /* ---------------- lookups ---------------- */
 
 async function loadLookups() {
@@ -140,7 +161,8 @@ async function customerBalances(cond, lk) {
       balance,
     });
   }
-  list.sort((a, b) => b.balance - a.balance);
+  // greatest receivable first
+  sortDescBy(list, "balance");
   return { list, total: round2(list.reduce((s, r) => s + r.balance, 0)) };
 }
 
@@ -164,15 +186,14 @@ async function sellerBalances(cond, lk) {
       balance,
     });
   }
-  list.sort((a, b) => b.balance - a.balance);
+  // greatest payable first
+  list.sort((a, b) => num(b.balance) - num(a.balance));
   return { list, total: round2(list.reduce((s, r) => s + r.balance, 0)) };
 }
 
 // Stock is rebuilt backwards from today's quantities:
 //   qty(at d) = qty(now) − incomes after d + sells after d + damages after d
 // valued at each product's current average cost (unit_price).
-// inclusiveAfter = true  → movements on/after d are undone (state before d)
-// inclusiveAfter = false → movements strictly after d are undone (state at end of d)
 async function stockAt(d, inclusiveAfter, lk) {
   const products = await StockExist.findAll({
     attributes: ["id", "name", "code_number", "amount", "unit_price"],
@@ -206,7 +227,8 @@ async function stockAt(d, inclusiveAfter, lk) {
       value: round2(qty * unitCost),
     });
   }
-  list.sort((a, b) => b.value - a.value);
+  // greatest stock value first
+  list.sort((a, b) => num(b.value) - num(a.value));
   return { list, total: round2(list.reduce((s, r) => s + r.value, 0)) };
 }
 
@@ -238,19 +260,24 @@ async function cashAt(cond) {
   const total =
     deposits - withdrawals + received - paid - expenses - salariesPaid - loansGiven + loanRepayments - refunds;
 
+  // breakdown keys ordered greatest → smallest by magnitude
+  const breakdown = orderBreakdownDesc({
+    partnerDeposits: deposits,
+    partnerWithdrawals: withdrawals,
+    customerReceipts: received,
+    sellerPayments: paid,
+    expenses: expenses,
+    salariesPaid: salariesPaid,
+    loansGiven: loansGiven,
+    loanRepayments: loanRepayments,
+    customerRefunds: refunds,
+  });
+
   return {
     total: round2(total),
-    breakdown: {
-      partnerDeposits: round2(deposits),
-      partnerWithdrawals: round2(withdrawals),
-      customerReceipts: round2(received),
-      sellerPayments: round2(paid),
-      expenses: round2(expenses),
-      salariesPaid: round2(salariesPaid),
-      loansGiven: round2(loansGiven),
-      loanRepayments: round2(loanRepayments),
-      customerRefunds: round2(refunds),
-    },
+    breakdown,
+    // explicit sorted list (greatest → smallest) for front-end tables/charts
+    breakdownList: objectToSortedList(breakdown, "category", "amount"),
   };
 }
 
@@ -322,29 +349,31 @@ async function profitAndLoss(start, end, lk) {
     byCustomer[cid].profit += profit;
     byCustomer[cid].count += 1;
   }
-  const salesByCustomer = Object.entries(byCustomer)
-    .map(([cid, v]) => ({
+  const salesByCustomer = sortDescBy(
+    Object.entries(byCustomer).map(([cid, v]) => ({
       customerId: cid === "unknown" ? null : Number(cid),
       name: lk.customerName[cid] || "Unknown",
       sales: round2(v.sales),
       cost: round2(v.sales - v.profit),
       grossProfit: round2(v.profit),
       count: v.count,
-    }))
-    .sort((a, b) => b.sales - a.sales);
+    })),
+    "sales"
+  );
 
   // Purchases per seller (factors that entered stock)
   const purchasesMap = await sumGrouped(Factor, "totalAmount", "sellerId", {
     ...period,
     mode: "stock",
   });
-  const purchasesBySeller = Object.entries(purchasesMap)
-    .map(([sid, v]) => ({
+  const purchasesBySeller = sortDescBy(
+    Object.entries(purchasesMap).map(([sid, v]) => ({
       sellerId: Number(sid),
       name: lk.sellerName[sid] || `Seller #${sid}`,
       amount: round2(v),
-    }))
-    .sort((a, b) => b.amount - a.amount);
+    })),
+    "amount"
+  );
   const totalPurchases = round2(purchasesBySeller.reduce((s, r) => s + r.amount, 0));
 
   // Expenses per category (purpose) + salaries as their own category
@@ -355,7 +384,8 @@ async function profitAndLoss(start, end, lk) {
     amount: round2(v),
   }));
   if (salaries) expensesByCategory.push({ category: "Salaries", amount: round2(salaries), isSalary: true });
-  expensesByCategory.sort((a, b) => b.amount - a.amount);
+  // greatest expense first
+  expensesByCategory.sort((a, b) => num(b.amount) - num(a.amount));
   const totalExpenses = round2(expensesByCategory.reduce((s, r) => s + r.amount, 0));
 
   return {
@@ -423,6 +453,27 @@ async function partners(start, end, openingValue, netProfit, lk) {
     const withdrawalTotal = withdrawals.reduce((s, t) => s + num(t.amount), 0);
     const openingShare = openingValue * pct;
     const profitShare = netProfit * pct;
+
+    // detail lists greatest → smallest by amount
+    const withdrawalDetails = sortDescBy(
+      withdrawals.map((t) => ({
+        id: t.id,
+        date: t.createdAt,
+        department: deptName[t.depId] || "—",
+        amount: round2(t.amount),
+      })),
+      "amount"
+    );
+    const depositDetails = sortDescBy(
+      deposits.map((t) => ({
+        id: t.id,
+        date: t.createdAt,
+        department: deptName[t.depId] || "—",
+        amount: round2(t.amount),
+      })),
+      "amount"
+    );
+
     return {
       userId: Number(uid),
       name: lk.userName[uid] || `User #${uid}`,
@@ -432,21 +483,13 @@ async function partners(start, end, openingValue, netProfit, lk) {
       deposits: round2(depositTotal),
       withdrawals: round2(withdrawalTotal),
       closingCapital: round2(openingShare + profitShare + depositTotal - withdrawalTotal),
-      withdrawalDetails: withdrawals.map((t) => ({
-        id: t.id,
-        date: t.createdAt,
-        department: deptName[t.depId] || "—",
-        amount: round2(t.amount),
-      })),
-      depositDetails: deposits.map((t) => ({
-        id: t.id,
-        date: t.createdAt,
-        department: deptName[t.depId] || "—",
-        amount: round2(t.amount),
-      })),
+      withdrawalDetails,
+      depositDetails,
     };
   });
-  list.sort((a, b) => b.percent - a.percent);
+
+  // greatest closing capital first (was: percent)
+  sortDescBy(list, "closingCapital");
 
   const totals = list.reduce(
     (acc, p) => {
@@ -494,21 +537,43 @@ export const getAnnualReport = async (req, res) => {
       opening.companyValue + pnl.netProfit + partnerData.totals.deposits - partnerData.totals.withdrawals
     );
 
+    // Part 4 buckets ordered greatest → smallest by value
+    const openingBuckets = objectToSortedList(
+      {
+        stock: opening.stock.total,
+        receivables: opening.customers.total,
+        cash: opening.cash.total,
+        loansReceivable: opening.loansReceivable,
+      },
+      "component",
+      "amount"
+    );
+    const closingBuckets = objectToSortedList(
+      {
+        stock: closing.stock.total,
+        receivables: closing.customers.total,
+        cash: closing.cash.total,
+        loansReceivable: closing.loansReceivable,
+      },
+      "component",
+      "amount"
+    );
+
     res.status(200).json({
       message: "Annual report generated",
       data: {
         period: { startDate, endDate },
         part1: pnl,
         part2: {
-          receivables: closing.customers,
-          payables: closing.sellers,
-          stockAtStart: opening.stock,
-          stockAtEnd: closing.stock,
-          cash: closing.cash,
+          receivables: closing.customers, // list sorted balance desc
+          payables: closing.sellers, // list sorted balance desc
+          stockAtStart: opening.stock, // list sorted value desc
+          stockAtEnd: closing.stock, // list sorted value desc
+          cash: closing.cash, // breakdown ordered desc + breakdownList
           loansReceivable: closing.loansReceivable,
           unpaidSalaries: closing.unpaidSalaries,
         },
-        part3: partnerData,
+        part3: partnerData, // list sorted closingCapital desc
         part4: {
           opening: {
             stock: opening.stock.total,
@@ -520,6 +585,8 @@ export const getAnnualReport = async (req, res) => {
             totalAssets: opening.totalAssets,
             totalLiabilities: opening.totalLiabilities,
             companyValue: opening.companyValue,
+            // component breakdown, greatest → smallest
+            components: openingBuckets,
           },
           closing: {
             stock: closing.stock.total,
@@ -531,6 +598,7 @@ export const getAnnualReport = async (req, res) => {
             totalAssets: closing.totalAssets,
             totalLiabilities: closing.totalLiabilities,
             companyValue: closing.companyValue,
+            components: closingBuckets,
           },
           expectedClosing,
           difference: round2(closing.companyValue - expectedClosing),

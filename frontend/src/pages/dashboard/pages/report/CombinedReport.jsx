@@ -326,7 +326,7 @@ const addAnnualSections = (doc, a, margin) => {
     doc.setFontSize(8);
     const note = doc.splitTextToSize(
       "A difference usually means some balances were never entered in the system " +
-        "(opening balances of customers or partners), or that average unit costs changed during the period.",
+      "(opening balances of customers or partners), or that average unit costs changed during the period.",
       doc.internal.pageSize.getWidth() - margin * 2
     );
     doc.text(note, margin, y, { align: "left" });
@@ -518,8 +518,7 @@ const CombinedReport = () => {
         });
       }
 
-      // Helper to add a detailed section (only if data exists)
-      const addDetailSection = (title, headers, rows, totalLabel, totalValue) => {
+      const addDetailSection = (title, headers, rows, totalLabel, totalValue, afterTable) => {
         if (!rows || rows.length === 0) return;
         doc.addPage();
         doc.setFontSize(14);
@@ -536,6 +535,9 @@ const CombinedReport = () => {
         const finalY = doc.lastAutoTable.finalY + 15;
         doc.setFontSize(10);
         doc.text(`${totalLabel}: ${totalValue.toLocaleString()} AFN`, margin, finalY, { align: "left" });
+
+        // optional extra content (e.g. grouped totals) drawn after the main table
+        if (afterTable) afterTable(finalY + 15);
       };
 
       // ========== YEAR-END REPORT (راپور آخر سال) ==========
@@ -595,12 +597,48 @@ const CombinedReport = () => {
           e.purpose || "—",
           parseFloat(e.amount).toLocaleString(),
         ]);
+
+        // Group expenses that have the same purpose
+        const purposeGroups = {};
+        expensesList.forEach((e) => {
+          const raw = (e.purpose || "").trim();
+          const key = raw ? raw.toLowerCase() : "—";
+          if (!purposeGroups[key]) purposeGroups[key] = { purpose: raw || "—", count: 0, total: 0 };
+          purposeGroups[key].count += 1;
+          purposeGroups[key].total += parseFloat(e.amount || 0);
+        });
+        const purposeRows = Object.values(purposeGroups)
+          .sort((a, b) => b.total - a.total)
+          .map((g, i) => [i + 1, g.purpose, g.count, g.total.toLocaleString()]);
+
         addDetailSection(
           "Expenses Details",
           ["ID", "Date", "Department", "By", "Purpose", "Amount (AFN)"],
           expenseRows,
           "Total Expenses",
-          expensesTotal
+          expensesTotal,
+          (startY) => {
+            let y0 = startY;
+            const pageHeight = doc.internal.pageSize.getHeight();
+            if (y0 > pageHeight - 120) {
+              doc.addPage();
+              y0 = 40;
+            }
+            doc.setFontSize(12);
+            doc.text("Expenses by Purpose (same purpose combined)", margin, y0, { align: "left" });
+            autoTable(doc, {
+              startY: y0 + 8,
+              margin: { left: margin, right: margin },
+              head: [["#", "Purpose", "Count", "Total (AFN)"]],
+              body: purposeRows,
+              foot: [["", "Total of all expenses", expensesList.length, expensesTotal.toLocaleString()]],
+              showFoot: "lastPage",
+              theme: "grid",
+              styles: { font: "Vazirmatn", fontSize: 10, halign: "center", cellPadding: 6 },
+              headStyles: { fillColor: [70, 130, 180], textColor: 255 },
+              footStyles: { fillColor: [230, 236, 242], textColor: 20, fontStyle: "bold" },
+            });
+          }
         );
       }
 
